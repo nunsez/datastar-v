@@ -73,6 +73,8 @@ signals := datastar_veb.read_signals[Signals](&ctx.Context)!
 ## veb adapter
 
 ```v
+import datastar.datastar_veb
+
 mut sse := datastar_veb.start_sse(mut ctx.Context)!
 sse.patch_signals_value({'count': 1})!
 datastar_veb.close_sse(mut ctx.Context, mut sse)!

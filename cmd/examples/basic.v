@@ -1,6 +1,6 @@
 module main
 
-import datastar_veb
+import datastar.datastar_veb
 import time
 import veb
 
