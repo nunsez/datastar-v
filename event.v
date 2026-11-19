@@ -3,10 +3,16 @@ module datastar
 import json2
 import strings
 
-// build_event renders one Server-Sent Event in wire format.
-// The result can be written either to an open SSE stream or to a regular
-// HTTP response body.
-pub fn build_event(event_type EventType, data_lines []string, options SSEEventOptions) string {
+@[noinit]
+pub struct Event {
+	frame string
+}
+
+pub fn (event Event) text() string {
+	return event.frame
+}
+
+pub fn event(event_type EventType, data_lines []string, options SSEEventOptions) Event {
 	mut sb := strings.new_builder(256)
 	sb.write_string('event: ${event_type.as_str()}\n')
 	if options.event_id != '' {
@@ -19,7 +25,11 @@ pub fn build_event(event_type EventType, data_lines []string, options SSEEventOp
 		sb.write_string('data: ${line}\n')
 	}
 	sb.write_string('\n')
-	return sb.str()
+	return Event{ frame: sb.str() }
+}
+
+pub fn raw_event(frame string) Event {
+	return Event{ frame: frame }
 }
 
 pub fn patch_elements_data(elements string, options PatchElementsOptions) []string {
@@ -58,29 +68,60 @@ pub fn patch_signals_data(signals string, options PatchSignalsOptions) []string 
 	return data_lines
 }
 
-pub fn build_patch_elements(elements string, options PatchElementsOptions) !string {
+pub fn patch_elements(elements string, options PatchElementsOptions) !Event {
 	if elements == '' && options.selector == '' {
 		return error('patch_elements: elements or selector is required')
 	}
 	if elements == '' && options.mode != .remove {
 		return error('patch_elements: elements must not be empty unless mode is remove')
 	}
-	return build_event(.patch_elements, patch_elements_data(elements, options),
+	return event(.patch_elements, patch_elements_data(elements, options),
 		event_id:       options.event_id
 		retry_duration: options.retry_duration
 	)
 }
 
-pub fn build_patch_signals(signals string, options PatchSignalsOptions) !string {
+pub fn patch_signals(signals string, options PatchSignalsOptions) !Event {
 	if signals == '' {
 		return error('patch_signals: signals is required')
 	}
-	return build_event(.patch_signals, patch_signals_data(signals, options),
+	return event(.patch_signals, patch_signals_data(signals, options),
 		event_id:       options.event_id
 		retry_duration: options.retry_duration
 	)
 }
 
-pub fn build_patch_signals_value[T](signals T, options PatchSignalsOptions) !string {
-	return build_patch_signals(json2.encode(signals), options)
+pub fn patch_signals_value[T](signals T, options PatchSignalsOptions) !Event {
+	return patch_signals(json2.encode(signals), options)
+}
+
+pub fn remove_elements(selector string, options RemoveElementsOptions) !Event {
+	if selector == '' {
+		return error('remove_elements: selector is required')
+	}
+	return patch_elements('',
+		selector:       selector
+		mode:           .remove
+		event_id:       options.event_id
+		retry_duration: options.retry_duration
+	)
+}
+
+pub fn remove_signals(keys []string, options RemoveSignalsOptions) !Event {
+	if keys.len == 0 {
+		return error('remove_signals: at least one key is required')
+	}
+	mut parts := []string{cap: keys.len}
+	for key in keys {
+		parts << '${json2.encode(key)}:null'
+	}
+	return patch_signals('{${parts.join(',')}}',
+		event_id:        options.event_id
+		retry_duration:  options.retry_duration
+		only_if_missing: options.only_if_missing
+	)
+}
+
+pub fn remove_signal(key string, options RemoveSignalsOptions) !Event {
+	return remove_signals([key], options)
 }

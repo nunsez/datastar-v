@@ -1,5 +1,6 @@
 module main
 
+import datastar
 import datastar.datastar_veb
 import veb
 
@@ -38,12 +39,35 @@ pub fn (mut app App) increment(mut ctx Context) veb.Result {
 		return veb.no_result()
 	}
 	app.counter++
-	sse.patch_elements('<div id="counter">${app.counter}</div>', selector: '#counter') or {}
-	sse.patch_signals_value({
+	patch_event := datastar.patch_elements('<div id="counter">${app.counter}</div>',
+		selector: '#counter'
+	) or {
+		eprintln('failed to build event: ${err}')
+		return veb.no_result()
+	}
+	sse.write(patch_event) or {
+		eprintln('failed to send event: ${err}')
+		return veb.no_result()
+	}
+	signals_event := datastar.patch_signals_value({
 		'counter': app.counter
-	}) or {}
-	sse.console_log('counter is ${app.counter}') or {}
-	datastar_veb.close_sse(mut ctx.Context, mut sse) or {}
+	}) or {
+		eprintln('failed to build event: ${err}')
+		return veb.no_result()
+	}
+	sse.write(signals_event) or {
+		eprintln('failed to send event: ${err}')
+		return veb.no_result()
+	}
+	script_event := datastar.execute_script('console.log("counter is ${app.counter}")') or {
+		eprintln('failed to build event: ${err}')
+		return veb.no_result()
+	}
+	sse.write(script_event) or {
+		eprintln('failed to send event: ${err}')
+		return veb.no_result()
+	}
+	sse.close() or {}
 	return veb.no_result()
 }
 
@@ -56,13 +80,27 @@ pub fn (app &App) greet(mut ctx Context) veb.Result {
 		eprintln('failed to start SSE: ${err}')
 		return veb.no_result()
 	}
-	sse.patch_signals_value({
+	signals_event := datastar.patch_signals_value({
 		'greeting': 'Hello, ${signals.name}!'
-	}) or {}
-	sse.dispatch_custom_event('greeting', {
+	}) or {
+		eprintln('failed to build event: ${err}')
+		return veb.no_result()
+	}
+	sse.write(signals_event) or {
+		eprintln('failed to send event: ${err}')
+		return veb.no_result()
+	}
+	custom_event := datastar.dispatch_custom_event('greeting', {
 		'name': signals.name
-	}) or {}
-	datastar_veb.close_sse(mut ctx.Context, mut sse) or {}
+	}) or {
+		eprintln('failed to build event: ${err}')
+		return veb.no_result()
+	}
+	sse.write(custom_event) or {
+		eprintln('failed to send event: ${err}')
+		return veb.no_result()
+	}
+	sse.close() or {}
 	return veb.no_result()
 }
 

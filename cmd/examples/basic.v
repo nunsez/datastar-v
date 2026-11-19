@@ -1,5 +1,6 @@
 module main
 
+import datastar
 import datastar.datastar_veb
 import time
 import veb
@@ -33,12 +34,13 @@ pub fn (app &App) events(mut ctx Context) veb.Result {
 		return veb.no_result()
 	}
 	for i in 0 .. 10 {
-		sse.patch_signals_value({
+		e := datastar.patch_signals_value({
 			'count': i
 		}) or { break }
+		sse.write(e) or { break }
 		time.sleep(time.second)
 	}
-	datastar_veb.close_sse(mut ctx.Context, mut sse) or {}
+	sse.close() or {}
 	return veb.no_result()
 }
 

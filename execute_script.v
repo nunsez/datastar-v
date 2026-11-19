@@ -38,51 +38,17 @@ fn build_script_tag(script string, options ExecuteScriptOptions) string {
 	return tag.str()
 }
 
-pub fn build_execute_script(script string, options ExecuteScriptOptions) !string {
+pub fn execute_script(script string, options ExecuteScriptOptions) !Event {
 	if script == '' {
 		return error('execute_script: script is required')
 	}
 	tag := build_script_tag(script, options)
-	return build_patch_elements(tag,
+	return patch_elements(tag,
 		selector:       'body'
 		mode:           .append
 		event_id:       options.event_id
 		retry_duration: options.retry_duration
 	)
-}
-
-pub fn (mut sse ServerSentEventGenerator) execute_script(script string, options ExecuteScriptOptions) ! {
-	sse.write_event(build_execute_script(script, options)!)!
-}
-
-pub fn build_console_log(msg string, options ExecuteScriptOptions) !string {
-	return build_execute_script('console.log(${json2.encode(msg)})', options)
-}
-
-pub fn (mut sse ServerSentEventGenerator) console_log(msg string, options ExecuteScriptOptions) ! {
-	sse.write_event(build_console_log(msg, options)!)!
-}
-
-pub fn (mut sse ServerSentEventGenerator) console_error(msg string, options ExecuteScriptOptions) ! {
-	return sse.execute_script('console.error(${json2.encode(msg)})', options)
-}
-
-pub fn build_redirect(url string, options ExecuteScriptOptions) !string {
-	return build_execute_script('setTimeout(() => window.location.href = ${json2.encode(url)})',
-		options)
-}
-
-pub fn (mut sse ServerSentEventGenerator) redirect(url string, options ExecuteScriptOptions) ! {
-	sse.write_event(build_redirect(url, options)!)!
-}
-
-pub fn build_replace_url(url string, options ExecuteScriptOptions) !string {
-	return build_execute_script('window.history.replaceState({}, "", ${json2.encode(url)})',
-		options)
-}
-
-pub fn (mut sse ServerSentEventGenerator) replace_url(url string, options ExecuteScriptOptions) ! {
-	sse.write_event(build_replace_url(url, options)!)!
 }
 
 struct PrefetchRule {
@@ -94,17 +60,16 @@ struct SpeculationRules {
 	prefetch []PrefetchRule
 }
 
-pub fn (mut sse ServerSentEventGenerator) prefetch(urls []string, options ExecuteScriptOptions) ! {
+pub fn prefetch(urls []string, options ExecuteScriptOptions) !Event {
 	if urls.len == 0 {
 		return error('prefetch: at least one URL is required')
 	}
 	rules := SpeculationRules{
 		prefetch: [PrefetchRule{ source: 'list', urls: urls }]
 	}
-	script := json2.encode(rules)
 	mut attributes := options.attributes.clone()
 	attributes['type'] = 'speculationrules'
-	return sse.execute_script(script,
+	return execute_script(json2.encode(rules),
 		event_id:       options.event_id
 		retry_duration: options.retry_duration
 		auto_remove:    false
@@ -124,7 +89,7 @@ pub:
 	composed       bool   = true
 }
 
-pub fn (mut sse ServerSentEventGenerator) dispatch_custom_event[T](event_name string, detail T, options DispatchCustomEventOptions) ! {
+pub fn dispatch_custom_event[T](event_name string, detail T, options DispatchCustomEventOptions) !Event {
 	if event_name == '' {
 		return error('dispatch_custom_event: event name is required')
 	}
@@ -146,7 +111,7 @@ pub fn (mut sse ServerSentEventGenerator) dispatch_custom_event[T](event_name st
 		element.dispatchEvent(event);
 	});
 }'
-	return sse.execute_script(js,
+	return execute_script(js,
 		event_id:       options.event_id
 		retry_duration: options.retry_duration
 	)

@@ -25,9 +25,49 @@ fn new_test_sse() !(&MemoryWriter, &ServerSentEventGenerator) {
 	return writer, sse
 }
 
+fn send_patch_elements(mut sse ServerSentEventGenerator, elements string, options PatchElementsOptions) ! {
+	e := patch_elements(elements, options)!
+	sse.write(e)!
+}
+
+fn send_remove_elements(mut sse ServerSentEventGenerator, selector string, options RemoveElementsOptions) ! {
+	e := remove_elements(selector, options)!
+	sse.write(e)!
+}
+
+fn send_patch_signals(mut sse ServerSentEventGenerator, signals string, options PatchSignalsOptions) ! {
+	e := patch_signals(signals, options)!
+	sse.write(e)!
+}
+
+fn send_patch_signals_value[T](mut sse ServerSentEventGenerator, signals T, options PatchSignalsOptions) ! {
+	e := patch_signals_value(signals, options)!
+	sse.write(e)!
+}
+
+fn send_remove_signals(mut sse ServerSentEventGenerator, keys []string, options RemoveSignalsOptions) ! {
+	e := remove_signals(keys, options)!
+	sse.write(e)!
+}
+
+fn send_remove_signal(mut sse ServerSentEventGenerator, key string, options RemoveSignalsOptions) ! {
+	e := remove_signal(key, options)!
+	sse.write(e)!
+}
+
+fn send_execute_script(mut sse ServerSentEventGenerator, script string, options ExecuteScriptOptions) ! {
+	e := execute_script(script, options)!
+	sse.write(e)!
+}
+
+fn send_raw(mut sse ServerSentEventGenerator, event_type EventType, data_lines []string, options SSEEventOptions) ! {
+	e := event(event_type, data_lines, options)
+	sse.write(e)!
+}
+
 fn test_sse_frame() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.send(.patch_elements, ['selector #x', 'elements <div>x</div>'],
+	send_raw(mut sse, .patch_elements, ['selector #x', 'elements <div>x</div>'],
 		event_id:       '1'
 		retry_duration: 2500
 	)!
@@ -35,26 +75,35 @@ fn test_sse_frame() ! {
 	assert output == 'event: datastar-patch-elements\nid: 1\nretry: 2500\ndata: selector #x\ndata: elements <div>x</div>\n\n'
 }
 
+fn test_raw_event_preserves_frame() ! {
+	frame := 'event: datastar-patch-signals\nid: raw-1\ndata: signals {"count":1}\n\n'
+	e := raw_event(frame)
+	assert e.text() == frame
+	mut writer, mut sse := new_test_sse()!
+	sse.write(e)!
+	assert writer.str() == frame
+}
+
 fn test_sse_default_retry_is_omitted() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.send(.patch_signals, ['signals {}'],
+	send_raw(mut sse, .patch_signals, ['signals {}'],
 		retry_duration: default_sse_retry_duration_ms
 	)!
 	output := writer.str()
 	assert !output.contains('retry:')
 }
 
-fn test_build_event() {
-	output := build_event(.patch_signals, ['signals {"count":1}'],
+fn test_event() {
+	e := event(.patch_signals, ['signals {"count":1}'],
 		event_id:       'event-1'
 		retry_duration: 2500
 	)
-	assert output == 'event: datastar-patch-signals\nid: event-1\nretry: 2500\ndata: signals {"count":1}\n\n'
+	assert e.text() == 'event: datastar-patch-signals\nid: event-1\nretry: 2500\ndata: signals {"count":1}\n\n'
 }
 
-fn test_build_event_uses_event_type() {
-	assert build_event(.patch_elements, []) == 'event: datastar-patch-elements\n\n'
-	assert build_event(.patch_signals, []) == 'event: datastar-patch-signals\n\n'
+fn test_event_uses_event_type() {
+	assert event(.patch_elements, []).text() == 'event: datastar-patch-elements\n\n'
+	assert event(.patch_signals, []).text() == 'event: datastar-patch-signals\n\n'
 }
 
 fn test_patch_elements_data() {
@@ -71,29 +120,29 @@ fn test_patch_signals_data() {
 	assert data_lines == ['onlyIfMissing true', 'signals {"count":1}']
 }
 
-fn test_build_patch_elements() ! {
-	event := build_patch_elements('<div>x</div>',
+fn test_patch_elements_event() ! {
+	e := patch_elements('<div>x</div>',
 		selector:       '#x'
 		event_id:       'event-1'
 		retry_duration: 2500
 	)!
-	assert event == 'event: datastar-patch-elements\nid: event-1\nretry: 2500\ndata: selector #x\ndata: elements <div>x</div>\n\n'
+	assert e.text() == 'event: datastar-patch-elements\nid: event-1\nretry: 2500\ndata: selector #x\ndata: elements <div>x</div>\n\n'
 }
 
-fn test_build_patch_signals() ! {
-	event := build_patch_signals('{"count":1}', only_if_missing: true)!
-	assert event == 'event: datastar-patch-signals\ndata: onlyIfMissing true\ndata: signals {"count":1}\n\n'
+fn test_patch_signals_event() ! {
+	e := patch_signals('{"count":1}', only_if_missing: true)!
+	assert e.text() == 'event: datastar-patch-signals\ndata: onlyIfMissing true\ndata: signals {"count":1}\n\n'
 }
 
-fn test_build_patch_signals_value() ! {
-	event := build_patch_signals_value({
+fn test_patch_signals_value_event() ! {
+	e := patch_signals_value({
 		'count': 1
 	})!
-	assert event == 'event: datastar-patch-signals\ndata: signals {"count":1}\n\n'
+	assert e.text() == 'event: datastar-patch-signals\ndata: signals {"count":1}\n\n'
 }
 
-fn test_build_patch_elements_validation() ! {
-	build_patch_elements('') or {
+fn test_patch_elements_event_validation() ! {
+	patch_elements('') or {
 		assert err.msg().contains('elements or selector')
 		return
 	}
@@ -142,7 +191,7 @@ fn test_sse_close() ! {
 	mut writer, mut sse := new_test_sse()!
 	sse.close()!
 	assert sse.is_closed()
-	sse.send(.patch_signals, ['signals {}']) or {
+	send_raw(mut sse, .patch_signals, ['signals {}']) or {
 		assert err.msg() == 'SSE stream is closed'
 		return
 	}
@@ -151,14 +200,14 @@ fn test_sse_close() ! {
 
 fn test_patch_elements_default() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<div id="x">hi</div>')!
+	send_patch_elements(mut sse, '<div id="x">hi</div>')!
 	output := writer.str()
 	assert output == 'event: datastar-patch-elements\ndata: elements <div id="x">hi</div>\n\n'
 }
 
 fn test_patch_elements_all_options() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<circle id="dot" />',
+	send_patch_elements(mut sse, '<circle id="dot" />',
 		event_id:                 'elements-1'
 		retry_duration:           2000
 		selector:                 '#vis'
@@ -173,21 +222,21 @@ fn test_patch_elements_all_options() ! {
 
 fn test_patch_elements_multiline() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<div>\n<span>hi</span>\n</div>')!
+	send_patch_elements(mut sse, '<div>\n<span>hi</span>\n</div>')!
 	output := writer.str()
 	assert output.contains('data: elements <div>\ndata: elements <span>hi</span>\ndata: elements </div>')
 }
 
 fn test_remove_elements() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_elements('#feed, #otherid')!
+	send_remove_elements(mut sse, '#feed, #otherid')!
 	output := writer.str()
 	assert output == 'event: datastar-patch-elements\ndata: selector #feed, #otherid\ndata: mode remove\n\n'
 }
 
 fn test_patch_elements_validation() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('') or {
+	send_patch_elements(mut sse, '') or {
 		assert err.msg().contains('elements or selector')
 		assert writer.str() == ''
 		return
@@ -197,7 +246,7 @@ fn test_patch_elements_validation() ! {
 
 fn test_patch_elements_remove_requires_selector_or_elements() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('', mode: .remove) or {
+	send_patch_elements(mut sse, '', mode: .remove) or {
 		assert err.msg().contains('elements or selector')
 		assert writer.str() == ''
 		return
@@ -207,14 +256,14 @@ fn test_patch_elements_remove_requires_selector_or_elements() ! {
 
 fn test_patch_signals() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals('{"foo":1}', only_if_missing: true)!
+	send_patch_signals(mut sse, '{"foo":1}', only_if_missing: true)!
 	output := writer.str()
 	assert output == 'event: datastar-patch-signals\ndata: onlyIfMissing true\ndata: signals {"foo":1}\n\n'
 }
 
 fn test_patch_signals_value() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals_value({
+	send_patch_signals_value(mut sse, {
 		'foo': 'bar'
 	})!
 	output := writer.str()
@@ -223,28 +272,28 @@ fn test_patch_signals_value() ! {
 
 fn test_patch_signals_multiline() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals('{"foo":1,\n"bar":2}')!
+	send_patch_signals(mut sse, '{"foo":1,\n"bar":2}')!
 	output := writer.str()
 	assert output.contains('data: signals {"foo":1,\ndata: signals "bar":2}')
 }
 
 fn test_remove_signals() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_signals(['foo', 'bar'])!
+	send_remove_signals(mut sse, ['foo', 'bar'])!
 	output := writer.str()
 	assert output == 'event: datastar-patch-signals\ndata: signals {"foo":null,"bar":null}\n\n'
 }
 
 fn test_remove_signal() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_signal('foo')!
+	send_remove_signal(mut sse, 'foo')!
 	output := writer.str()
 	assert output == 'event: datastar-patch-signals\ndata: signals {"foo":null}\n\n'
 }
 
 fn test_execute_script_auto_remove() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('alert(1)')!
+	send_execute_script(mut sse, 'alert(1)')!
 	output := writer.str()
 	assert output.contains('data: selector body')
 	assert output.contains('data: mode append')
@@ -253,57 +302,112 @@ fn test_execute_script_auto_remove() ! {
 
 fn test_execute_script_attributes() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('run()', auto_remove: false, raw_attributes: ['type="module"'])!
+	send_execute_script(mut sse, 'run()', auto_remove: false, raw_attributes: ['type="module"'])!
 	output := writer.str()
 	assert output.contains('<script type="module">run()</script>')
 }
 
-fn test_console_log() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.console_log('hello "world"')!
-	output := writer.str()
-	assert output.contains('console.log("hello \\"world\\"")')
-}
-
-fn test_console_error() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.console_error('boom')!
-	output := writer.str()
-	assert output.contains('console.error("boom")')
-}
-
-fn test_redirect() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.redirect('/next')!
-	output := writer.str()
-	assert output.contains('setTimeout(() => window.location.href = "/next")')
-}
-
-fn test_replace_url() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.replace_url('/next')!
-	output := writer.str()
-	assert output.contains('window.history.replaceState({}, "", "/next")')
-}
-
 fn test_prefetch() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.prefetch(['/a', '/b'])!
-	output := writer.str()
-	assert output.contains('type="speculationrules"')
-	assert output.contains('"prefetch"')
-	assert output.contains('"urls":["/a","/b"]')
+	e := prefetch(['/a', '/b'])!
+	assert e.text().contains('type="speculationrules"')
+	assert e.text().contains('"prefetch"')
+	assert e.text().contains('"urls":["/a","/b"]')
+	assert !e.text().contains('data-effect')
+}
+
+fn test_prefetch_validation() ! {
+	prefetch([]string{}) or {
+		assert err.msg().contains('at least one URL is required')
+		return
+	}
+	assert false
+}
+
+fn test_prefetch_custom_attributes() ! {
+	e := prefetch(['/a'],
+		attributes:     {
+			'nonce': 'abc'
+		}
+		raw_attributes: ['data-test="1"']
+	)!
+	assert e.text().contains('type="speculationrules"')
+	assert e.text().contains('nonce="abc"')
+	assert e.text().contains('data-test="1"')
+	assert !e.text().contains('data-effect')
+}
+
+fn test_prefetch_event_id_and_retry() ! {
+	e := prefetch(['/a'], event_id: 'prefetch-1', retry_duration: 2000)!
+	assert e.text().contains('id: prefetch-1')
+	assert e.text().contains('retry: 2000')
 }
 
 fn test_dispatch_custom_event() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', {
+	e := dispatch_custom_event('ping', {
 		'x': 1
 	}, selector: '#target')!
-	output := writer.str()
-	assert output.contains('new CustomEvent("ping"')
-	assert output.contains('detail: {"x":1}')
-	assert output.contains('document.querySelectorAll("#target")')
+	assert e.text().contains('new CustomEvent("ping"')
+	assert e.text().contains('detail: {"x":1}')
+	assert e.text().contains('document.querySelectorAll("#target")')
+	assert e.text().contains('bubbles: true')
+	assert e.text().contains('cancelable: true')
+	assert e.text().contains('composed: true')
+}
+
+fn test_dispatch_custom_event_validation() ! {
+	dispatch_custom_event('', map[string]string{}) or {
+		assert err.msg().contains('event name is required')
+		return
+	}
+	assert false
+}
+
+fn test_dispatch_custom_event_default_document() ! {
+	e := dispatch_custom_event('ping', {
+		'x': 1
+	})!
+	assert e.text().contains('const elements = [document];')
+	assert e.text().contains('new CustomEvent("ping"')
+}
+
+fn test_dispatch_custom_event_flags_false() ! {
+	e := dispatch_custom_event('ping', map[string]string{},
+		bubbles:    false
+		cancelable: false
+		composed:   false
+	)!
+	assert e.text().contains('bubbles: false')
+	assert e.text().contains('cancelable: false')
+	assert e.text().contains('composed: false')
+}
+
+fn test_dispatch_custom_event_string_detail() ! {
+	e := dispatch_custom_event('ping', 'hello')!
+	assert e.text().contains('detail: "hello"')
+}
+
+fn test_dispatch_custom_event_array_detail() ! {
+	e := dispatch_custom_event('ping', [1, 2])!
+	assert e.text().contains('detail: [1,2]')
+}
+
+fn test_dispatch_custom_event_selector_with_quote() ! {
+	e := dispatch_custom_event('ping', map[string]string{}, selector: '#a"b')!
+	assert e.text().contains(r'document.querySelectorAll("#a\"b")')
+}
+
+fn test_dispatch_custom_event_empty_selector_uses_document() ! {
+	e := dispatch_custom_event('ping', map[string]string{}, selector: '')!
+	assert e.text().contains('const elements = [document];')
+}
+
+fn test_dispatch_custom_event_event_id_and_retry() ! {
+	e := dispatch_custom_event('ping', map[string]string{},
+		event_id:       'event-1'
+		retry_duration: 2000
+	)!
+	assert e.text().contains('id: event-1')
+	assert e.text().contains('retry: 2000')
 }
 
 struct TestSignals {
@@ -320,6 +424,16 @@ fn test_read_signals_get() ! {
 	signals := read_signals[TestSignals](&req)!
 	assert signals.foo == 'bar'
 	assert signals.n == 3
+}
+
+fn test_is_datastar_request() ! {
+	mut req := http.Request{
+		method: .get
+		url:    '/'
+	}
+	assert !is_datastar_request(&req)
+	req.header.add_custom('datastar-request', 'true')!
+	assert is_datastar_request(&req)
 }
 
 fn test_read_signals_delete() ! {
@@ -347,9 +461,11 @@ fn test_read_signals_empty() ! {
 		method: .get
 		url:    '/plain'
 	}
-	signals := read_signals[TestSignals](&req)!
-	assert signals.foo == ''
-	assert signals.n == 0
+	read_signals[TestSignals](&req) or {
+		assert err.msg().contains('failed to parse Datastar signals')
+		return
+	}
+	assert false
 }
 
 struct FailingWriter {}
@@ -387,22 +503,23 @@ fn test_sse_send_keepalive_after_close() ! {
 	assert false
 }
 
-fn test_write_event() ! {
+fn test_write_raw_event() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.write_event('event: custom\ndata: hello\n\n')!
-	assert writer.str() == 'event: custom\ndata: hello\n\n'
+	frame := 'event: custom\ndata: hello\n\n'
+	sse.write(raw_event(frame))!
+	assert writer.str() == frame
 }
 
 fn test_sse_send_empty_data_lines() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.send(.patch_signals, [])!
+	send_raw(mut sse, .patch_signals, [])!
 	output := writer.str()
 	assert output == 'event: datastar-patch-signals\n\n'
 }
 
 fn test_sse_send_negative_retry_omitted() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.send(.patch_signals, ['signals {}'], retry_duration: -1)!
+	send_raw(mut sse, .patch_signals, ['signals {}'], retry_duration: -1)!
 	output := writer.str()
 	assert !output.contains('retry:')
 }
@@ -422,7 +539,7 @@ fn test_new_sse_flush_error() ! {
 fn test_send_write_error_closes_stream() ! {
 	mut writer := &FailingWriter{}
 	mut sse := new_sse(mut writer, write_headers: false)!
-	sse.send(.patch_signals, ['signals {}']) or {
+	send_raw(mut sse, .patch_signals, ['signals {}']) or {
 		assert err.msg().contains('failed to write')
 		assert sse.is_closed()
 		return
@@ -435,7 +552,7 @@ fn test_send_flush_error_closes_stream() ! {
 	mut flusher := &ToggleFlusher{}
 	mut sse := new_sse(mut writer, flusher: flusher)!
 	flusher.fail = true
-	sse.send(.patch_signals, ['signals {}']) or {
+	send_raw(mut sse, .patch_signals, ['signals {}']) or {
 		assert err.msg().contains('failed to flush')
 		assert sse.is_closed()
 		return
@@ -468,7 +585,7 @@ fn test_close_flush_error() ! {
 
 fn test_remove_elements_validation() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_elements('') or {
+	send_remove_elements(mut sse, '') or {
 		assert err.msg().contains('selector is required')
 		assert writer.str() == ''
 		return
@@ -478,7 +595,7 @@ fn test_remove_elements_validation() ! {
 
 fn test_patch_elements_empty_with_selector_validation() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('', selector: '#x') or {
+	send_patch_elements(mut sse, '', selector: '#x') or {
 		assert err.msg().contains('elements must not be empty')
 		assert writer.str() == ''
 		return
@@ -488,7 +605,7 @@ fn test_patch_elements_empty_with_selector_validation() ! {
 
 fn test_patch_signals_validation() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals('') or {
+	send_patch_signals(mut sse, '') or {
 		assert err.msg().contains('signals is required')
 		assert writer.str() == ''
 		return
@@ -498,7 +615,7 @@ fn test_patch_signals_validation() ! {
 
 fn test_remove_signals_validation() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_signals([]string{}) or {
+	send_remove_signals(mut sse, []string{}) or {
 		assert err.msg().contains('at least one key is required')
 		assert writer.str() == ''
 		return
@@ -508,28 +625,8 @@ fn test_remove_signals_validation() ! {
 
 fn test_execute_script_validation() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('') or {
+	send_execute_script(mut sse, '') or {
 		assert err.msg().contains('script is required')
-		assert writer.str() == ''
-		return
-	}
-	assert false
-}
-
-fn test_prefetch_validation() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.prefetch([]string{}) or {
-		assert err.msg().contains('at least one URL is required')
-		assert writer.str() == ''
-		return
-	}
-	assert false
-}
-
-fn test_dispatch_custom_event_validation() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('', map[string]string{}) or {
-		assert err.msg().contains('event name is required')
 		assert writer.str() == ''
 		return
 	}
@@ -538,7 +635,7 @@ fn test_dispatch_custom_event_validation() ! {
 
 fn test_patch_elements_mode_and_mathml() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<math></math>', mode: .replace, namespace: .mathml)!
+	send_patch_elements(mut sse, '<math></math>', mode: .replace, namespace: .mathml)!
 	output := writer.str()
 	assert output.contains('data: mode replace')
 	assert output.contains('data: namespace mathml')
@@ -546,14 +643,14 @@ fn test_patch_elements_mode_and_mathml() ! {
 
 fn test_patch_elements_view_transition_selector_without_transition() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<div>x</div>', view_transition_selector: '#main')!
+	send_patch_elements(mut sse, '<div>x</div>', view_transition_selector: '#main')!
 	output := writer.str()
 	assert !output.contains('viewTransitionSelector')
 }
 
 fn test_patch_elements_view_transition_without_selector() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<div>x</div>', use_view_transition: true)!
+	send_patch_elements(mut sse, '<div>x</div>', use_view_transition: true)!
 	output := writer.str()
 	assert output.contains('data: useViewTransition true')
 	assert !output.contains('viewTransitionSelector')
@@ -561,7 +658,7 @@ fn test_patch_elements_view_transition_without_selector() ! {
 
 fn test_patch_elements_remove_mode_with_elements() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<div>x</div>', mode: .remove)!
+	send_patch_elements(mut sse, '<div>x</div>', mode: .remove)!
 	output := writer.str()
 	assert output.contains('data: mode remove')
 	assert output.contains('data: elements <div>x</div>')
@@ -569,14 +666,14 @@ fn test_patch_elements_remove_mode_with_elements() ! {
 
 fn test_patch_elements_crlf_and_trailing_newline() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_elements('<div>\r\n<span>x</span>\r\n</div>\r\n')!
+	send_patch_elements(mut sse, '<div>\r\n<span>x</span>\r\n</div>\r\n')!
 	output := writer.str()
 	assert output.contains('data: elements <div>\ndata: elements <span>x</span>\ndata: elements </div>')
 }
 
 fn test_execute_script_boolean_attribute() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('run()',
+	send_execute_script(mut sse, 'run()',
 		auto_remove: false
 		attributes:  {
 			'defer': ''
@@ -588,7 +685,7 @@ fn test_execute_script_boolean_attribute() ! {
 
 fn test_execute_script_map_attribute() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('run()',
+	send_execute_script(mut sse, 'run()',
 		auto_remove: false
 		attributes:  {
 			'type': 'module'
@@ -600,7 +697,7 @@ fn test_execute_script_map_attribute() ! {
 
 fn test_execute_script_raw_and_map_attributes() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('run()',
+	send_execute_script(mut sse, 'run()',
 		auto_remove:    false
 		raw_attributes: ['type="module"']
 		attributes:     {
@@ -613,7 +710,7 @@ fn test_execute_script_raw_and_map_attributes() ! {
 
 fn test_execute_script_without_auto_remove() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('run()', auto_remove: false)!
+	send_execute_script(mut sse, 'run()', auto_remove: false)!
 	output := writer.str()
 	assert output.contains('<script>run()</script>')
 	assert !output.contains('data-effect')
@@ -621,74 +718,15 @@ fn test_execute_script_without_auto_remove() ! {
 
 fn test_execute_script_event_id_and_retry() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.execute_script('run()', event_id: 'script-1', retry_duration: 2000)!
+	send_execute_script(mut sse, 'run()', event_id: 'script-1', retry_duration: 2000)!
 	output := writer.str()
 	assert output.contains('id: script-1')
 	assert output.contains('retry: 2000')
 }
 
-fn test_prefetch_custom_attributes() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.prefetch(['/a'],
-		attributes:     {
-			'nonce': 'abc'
-		}
-		raw_attributes: ['data-test="1"']
-	)!
-	output := writer.str()
-	assert output.contains('type="speculationrules"')
-	assert output.contains('nonce="abc"')
-	assert output.contains('data-test="1"')
-	assert !output.contains('data-effect')
-}
-
-fn test_dispatch_custom_event_default_document() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', {
-		'x': 1
-	})!
-	output := writer.str()
-	assert output.contains('const elements = [document];')
-	assert output.contains('new CustomEvent("ping"')
-}
-
-fn test_dispatch_custom_event_flags_false() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', map[string]string{},
-		bubbles:    false
-		cancelable: false
-		composed:   false
-	)!
-	output := writer.str()
-	assert output.contains('bubbles: false')
-	assert output.contains('cancelable: false')
-	assert output.contains('composed: false')
-}
-
-fn test_dispatch_custom_event_string_detail() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', 'hello')!
-	output := writer.str()
-	assert output.contains('detail: "hello"')
-}
-
-fn test_dispatch_custom_event_array_detail() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', [1, 2])!
-	output := writer.str()
-	assert output.contains('detail: [1,2]')
-}
-
-fn test_dispatch_custom_event_selector_with_quote() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', map[string]string{}, selector: '#a"b')!
-	output := writer.str()
-	assert output.contains(r'document.querySelectorAll("#a\"b")')
-}
-
 fn test_patch_signals_value_struct() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals_value(TestSignals{
+	send_patch_signals_value(mut sse, TestSignals{
 		foo: 'x'
 		n:   3
 	})!
@@ -698,21 +736,21 @@ fn test_patch_signals_value_struct() ! {
 
 fn test_patch_signals_value_array() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals_value([1, 2])!
+	send_patch_signals_value(mut sse, [1, 2])!
 	output := writer.str()
 	assert output.contains('data: signals [1,2]')
 }
 
 fn test_patch_signals_value_bool() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals_value(true)!
+	send_patch_signals_value(mut sse, true)!
 	output := writer.str()
 	assert output.contains('data: signals true')
 }
 
 fn test_patch_signals_value_nested() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals_value({
+	send_patch_signals_value(mut sse, {
 		'outer': map[string]int{
 			'inner': 1
 		}
@@ -723,7 +761,7 @@ fn test_patch_signals_value_nested() ! {
 
 fn test_patch_signals_value_escaping() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals_value({
+	send_patch_signals_value(mut sse, {
 		'x': 'a"b'
 	})!
 	output := writer.str()
@@ -732,14 +770,14 @@ fn test_patch_signals_value_escaping() ! {
 
 fn test_remove_signals_escaping() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_signals(['a b', 'c"d'])!
+	send_remove_signals(mut sse, ['a b', 'c"d'])!
 	output := writer.str()
 	assert output.contains(r'data: signals {"a b":null,"c\"d":null}')
 }
 
 fn test_remove_signals_only_if_missing() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_signals(['foo'], only_if_missing: true)!
+	send_remove_signals(mut sse, ['foo'], only_if_missing: true)!
 	output := writer.str()
 	assert output.contains('data: onlyIfMissing true')
 	assert output.contains('data: signals {"foo":null}')
@@ -792,16 +830,18 @@ fn test_read_signals_post_empty_body() ! {
 		method: .post
 		data:   ''
 	}
-	signals := read_signals[TestSignals](&req)!
-	assert signals.foo == ''
-	assert signals.n == 0
+	read_signals[TestSignals](&req) or {
+		assert err.msg().contains('failed to parse Datastar signals')
+		return
+	}
+	assert false
 }
 
 fn test_patch_elements_all_modes() ! {
 	for mode in [ElementPatchMode.outer, .inner, .remove, .replace, .prepend, .append, .before,
 		.after] {
 		mut writer, mut sse := new_test_sse()!
-		sse.patch_elements('<div>x</div>', mode: mode)!
+		send_patch_elements(mut sse, '<div>x</div>', mode: mode)!
 		output := writer.str()
 		if mode == .outer {
 			assert !output.contains('data: mode')
@@ -814,7 +854,7 @@ fn test_patch_elements_all_modes() ! {
 fn test_patch_elements_all_namespaces() ! {
 	for namespace in [Namespace.html, .svg, .mathml] {
 		mut writer, mut sse := new_test_sse()!
-		sse.patch_elements('<div>x</div>', namespace: namespace)!
+		send_patch_elements(mut sse, '<div>x</div>', namespace: namespace)!
 		output := writer.str()
 		if namespace == .html {
 			assert !output.contains('data: namespace')
@@ -826,17 +866,10 @@ fn test_patch_elements_all_namespaces() ! {
 
 fn test_remove_signals_event_id_and_retry() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_signals(['foo'], event_id: 'signals-1', retry_duration: 2000)!
+	send_remove_signals(mut sse, ['foo'], event_id: 'signals-1', retry_duration: 2000)!
 	output := writer.str()
 	assert output.contains('id: signals-1')
 	assert output.contains('retry: 2000')
-}
-
-fn test_dispatch_custom_event_empty_selector_uses_document() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', map[string]string{}, selector: '')!
-	output := writer.str()
-	assert output.contains('const elements = [document];')
 }
 
 fn test_keepalive_flush_error_closes_stream() ! {
@@ -857,14 +890,16 @@ fn test_read_signals_get_empty_url() ! {
 		method: .get
 		url:    ''
 	}
-	signals := read_signals[TestSignals](&req)!
-	assert signals.foo == ''
-	assert signals.n == 0
+	read_signals[TestSignals](&req) or {
+		assert err.msg().contains('failed to parse Datastar signals')
+		return
+	}
+	assert false
 }
 
 fn test_remove_elements_event_id_and_retry() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.remove_elements('#x', event_id: 'elements-1', retry_duration: 2000)!
+	send_remove_elements(mut sse, '#x', event_id: 'elements-1', retry_duration: 2000)!
 	output := writer.str()
 	assert output.contains('id: elements-1')
 	assert output.contains('retry: 2000')
@@ -872,50 +907,10 @@ fn test_remove_elements_event_id_and_retry() ! {
 
 fn test_patch_signals_event_id_and_retry() ! {
 	mut writer, mut sse := new_test_sse()!
-	sse.patch_signals('{}', event_id: 'signals-1', retry_duration: 2000)!
+	send_patch_signals(mut sse, '{}', event_id: 'signals-1', retry_duration: 2000)!
 	output := writer.str()
 	assert output.contains('id: signals-1')
 	assert output.contains('retry: 2000')
-}
-
-fn test_prefetch_event_id_and_retry() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.prefetch(['/a'], event_id: 'prefetch-1', retry_duration: 2000)!
-	output := writer.str()
-	assert output.contains('id: prefetch-1')
-	assert output.contains('retry: 2000')
-}
-
-fn test_dispatch_custom_event_event_id_and_retry() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.dispatch_custom_event('ping', map[string]string{},
-		event_id:       'event-1'
-		retry_duration: 2000
-	)!
-	output := writer.str()
-	assert output.contains('id: event-1')
-	assert output.contains('retry: 2000')
-}
-
-fn test_redirect_escapes_url() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.redirect('/a"b')!
-	output := writer.str()
-	assert output.contains(r'window.location.href = "/a\"b"')
-}
-
-fn test_replace_url_escapes_url() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.replace_url('/a"b')!
-	output := writer.str()
-	assert output.contains(r'replaceState({}, "", "/a\"b")')
-}
-
-fn test_console_log_escapes_newline() ! {
-	mut writer, mut sse := new_test_sse()!
-	sse.console_log('a\nb')!
-	output := writer.str()
-	assert output.contains(r'console.log("a\nb")')
 }
 
 fn test_read_signals_get_empty_datastar_value() ! {
@@ -923,7 +918,9 @@ fn test_read_signals_get_empty_datastar_value() ! {
 		method: .get
 		url:    '/?${datastar_query_key}='
 	}
-	signals := read_signals[TestSignals](&req)!
-	assert signals.foo == ''
-	assert signals.n == 0
+	read_signals[TestSignals](&req) or {
+		assert err.msg().contains('failed to parse Datastar signals')
+		return
+	}
+	assert false
 }

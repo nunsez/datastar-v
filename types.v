@@ -13,7 +13,6 @@ mut:
 pub struct SSEOptions {
 pub:
 	write_headers bool = true
-	keepalive     bool
 	headers       map[string]string
 	flusher       ?Flusher
 }

@@ -6,11 +6,10 @@ import sync
 
 pub struct ServerSentEventGenerator {
 mut:
-	writer    io.Writer
-	flusher   ?Flusher
-	mu        sync.Mutex
-	closed    bool
-	keepalive bool
+	writer  io.Writer
+	flusher ?Flusher
+	mu      sync.Mutex
+	closed  bool
 }
 
 pub fn new_sse(mut writer io.Writer, options SSEOptions) !&ServerSentEventGenerator {
@@ -18,9 +17,8 @@ pub fn new_sse(mut writer io.Writer, options SSEOptions) !&ServerSentEventGenera
 		write_sse_headers(mut writer, options.headers)!
 	}
 	mut sse := &ServerSentEventGenerator{
-		writer:    writer
-		flusher:   options.flusher
-		keepalive: options.keepalive
+		writer:  writer
+		flusher: options.flusher
 	}
 	sse.flush()!
 	return sse
@@ -46,14 +44,8 @@ fn (mut sse ServerSentEventGenerator) flush() ! {
 	}
 }
 
-pub fn (mut sse ServerSentEventGenerator) send(event_type EventType, data_lines []string, options SSEEventOptions) ! {
-	sse.write_event(build_event(event_type, data_lines, options))!
-}
-
-// write_event writes an already formatted SSE event block to the stream.
-// The event must include its terminating blank line, for example the result of
-// `build_event` or `build_patch_signals`.
-pub fn (mut sse ServerSentEventGenerator) write_event(event string) ! {
+// write sends one Event to the stream.
+pub fn (mut sse ServerSentEventGenerator) write(event Event) ! {
 	sse.mu.lock()
 	defer {
 		sse.mu.unlock()
@@ -61,7 +53,7 @@ pub fn (mut sse ServerSentEventGenerator) write_event(event string) ! {
 	if sse.closed {
 		return error('SSE stream is closed')
 	}
-	sse.writer.write(event.bytes()) or {
+	sse.writer.write(event.text().bytes()) or {
 		sse.closed = true
 		return error('failed to write SSE event: ${err}')
 	}

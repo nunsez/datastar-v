@@ -1,21 +1,21 @@
 # datastar-v
 
 Datastar SDK for V. Generates Server-Sent Events (SSE) for patching DOM
-elements and signals, executing client-side scripts, and reading signals from
-incoming requests.
+elements and signals, and reading signals from incoming requests. Client-side
+JavaScript is written explicitly with `execute_script`, as in the Rust SDK.
 
 ## Requirements
 
 - V 0.5.2 or newer
-- Core uses only the standard library (`io`, `net.http`, `net.urllib`, `json2`, `sync`)
+- Core uses only the standard library (`io`, `net.http`, `net.urllib`, `json2`, `strings`, `sync`)
 - The veb adapter uses `veb` from `vlib`; importing `datastar` alone does not require it
 
 ## Project layout
 
 The repository contains two V modules:
 
-- `datastar/` — core SDK, imported as `datastar`
-- `datastar_veb/` — veb adapter, imported as `datastar_veb`
+- `.` — core SDK, imported as `datastar`
+- `datastar_veb/` — veb adapter, imported as `datastar.datastar_veb`
 
 V forbids a module named `veb` from importing the standard library module of the
 same name, hence the distinct adapter name.
@@ -27,22 +27,22 @@ import datastar
 
 mut sse := datastar.new_sse(mut writer)!
 
-sse.patch_elements('<div id="counter">1</div>', selector: '#counter', mode: .outer)!
-sse.patch_signals('{"count":1}')!
-sse.patch_signals_value({'count': 1})!
+sse.write(datastar.patch_elements('<div id="counter">1</div>', selector: '#counter', mode: .outer)!)!
+sse.write(datastar.patch_signals('{"count":1}')!)!
+sse.write(datastar.patch_signals_value({'count': 1})!)!
 
-sse.remove_elements('#counter')!
-sse.remove_signals(['temporary', 'stale'])!
+sse.write(datastar.remove_elements('#counter')!)!
+sse.write(datastar.remove_signals(['temporary', 'stale'])!)!
 
-sse.execute_script('console.log("hello")')!
-sse.console_log('hello')!
-sse.redirect('/next')!
-sse.replace_url('/next')!
-sse.prefetch(['/page-a', '/page-b'])!
-sse.dispatch_custom_event('counter-updated', {'count': 1})!
+sse.write(datastar.execute_script('console.log("hello")')!)!
+sse.write(datastar.execute_script('window.location.href = "/next"')!)!
+sse.write(datastar.execute_script('window.history.replaceState({}, "", "/next")')!)!
 
 sse.close()!
 ```
+
+The generator only exposes `write`, `send_keepalive`, `close` and `is_closed`;
+every event is constructed in core and then written.
 
 `new_sse` writes the SSE headers and flushes. Pass `write_headers: false` when
 the transport already sent headers, for example in tests:
@@ -51,10 +51,44 @@ the transport already sent headers, for example in tests:
 mut sse := datastar.new_sse(mut writer, write_headers: false)!
 ```
 
+### Client-side JavaScript
+
+There are no `console_log`, `console_error`, `redirect` or `replace_url`
+helpers. Write that JavaScript yourself and pass it to `execute_script`, the
+same way the Rust SDK uses `ExecuteScript::new(...)`. Use `json2.encode` to
+escape values embedded into scripts:
+
+```v
+import json2
+
+name := json2.encode('Alice')
+sse.write(datastar.execute_script('console.log(${name})')!)!
+```
+
+Two helpers carry non-trivial logic and therefore live in core: `prefetch`
+(speculation rules, `type="speculationrules"`) and `dispatch_custom_event`
+(CustomEvent with flags and escaped detail).
+
+Every core constructor returns an `Event` value; nothing is sent until you
+write it. This keeps construction separate from delivery:
+
+```v
+e := datastar.prefetch(['/page-a', '/page-b'])!
+sse.write(e)!
+
+datastar_veb.send_event(mut ctx, datastar.dispatch_custom_event('greeting', {'name': 'Alice'})!)!
+```
+
+`Event.text()` returns the raw SSE frame if you need it. `ExecuteScriptOptions`
+supports `event_id`, `retry_duration`, `auto_remove`, `attributes` and
+`raw_attributes`. By default the injected `<script>` removes itself via
+`data-effect="el.remove()"`.
+
 ## Reading signals
 
 `read_signals` returns a decoded value. `GET` and `DELETE` requests use the
-`datastar` query parameter; other methods use the request body.
+`datastar` query parameter; other methods use the request body. Missing or
+empty signals are a parse error.
 
 ```v
 struct Signals {
@@ -67,52 +101,88 @@ signals := datastar.read_signals[Signals](req)!
 With veb:
 
 ```v
-signals := datastar_veb.read_signals[Signals](&ctx.Context)!
+signals := datastar_veb.read_signals[Signals](&ctx)!
+```
+
+`is_datastar_request` checks for the `Datastar-Request` header, the same way
+Rust's optional extractor decides whether a request came from Datastar:
+
+```v
+if !datastar.is_datastar_request(&ctx.req) {
+	return ctx.text('not a Datastar request')
+}
+signals := datastar.read_signals[Signals](&ctx.req)!
 ```
 
 ## veb adapter
 
 ```v
+import datastar
 import datastar.datastar_veb
 
-mut sse := datastar_veb.start_sse(mut ctx.Context)!
-sse.patch_signals_value({'count': 1})!
-datastar_veb.close_sse(mut ctx.Context, mut sse)!
+mut sse := datastar_veb.start_sse(mut ctx)!
+sse.write(datastar.patch_signals_value({'count': 1})!)!
+sse.close()!
 ```
 
 If `start_sse` fails, log the error and return `veb.no_result()`: veb may
-already own the connection.
+already own the connection. `start_sse` calls `takeover_conn()`, so the
+underlying connection is managed by veb; `sse.close()` only ends the SSE stream.
+
+### One-shot responses
+
+For a handler that returns a single event without taking over the connection,
+construct it in core and pass the `Event` to `send_event`:
+
+```v
+e := datastar.patch_signals('{"count":1}')!
+return datastar_veb.send_event(mut ctx, e)!
+```
+
+`send_event` only sets the SSE headers and writes `Event.text()`. It accepts
+any core event — the result of `patch_elements`, `execute_script`, `event`,
+and so on — so no adapter-side mirror of the core constructors is needed.
+
+For an already formatted SSE frame, wrap it with `raw_event`:
+
+```v
+e := datastar.raw_event('event: datastar-patch-signals\ndata: signals {"count":1}\n\n')
+return datastar_veb.send_event(mut ctx, e)!
+```
 
 ## Low-level events
 
 ```v
-sse.send(.patch_signals, ['signals {"count":1}'],
+sse.write(datastar.event(.patch_signals, ['signals {"count":1}'],
 	event_id:       'event-1'
 	retry_duration: 2500
-)!
+))!
 
 sse.send_keepalive()!
 ```
 
-Events can be built as text without a live stream:
+Events are values and can be created without a live stream:
 
 ```v
-event := datastar.build_patch_signals('{"count":1}')!
+e := datastar.patch_signals('{"count":1}')!
 
 data_lines := datastar.patch_signals_data('{"count":1}')
-custom := datastar.build_event(.patch_signals, data_lines)
+custom := datastar.event(.patch_signals, data_lines)
+assert e.text() == custom.text()
 ```
 
-Write the result to an open stream with `sse.write_event(event)!`. The default
-retry duration is `1000` ms and is omitted when it equals the default.
+Write any `Event` to an open stream with `sse.write(e)!`; wrap an already
+formatted SSE frame with `raw_event` and write it the same way. `Event.text()`
+still exposes the frame for the one-shot adapter. The default retry duration is
+`1000` ms and is omitted when it equals the default.
 
 ## Tests and examples
 
 ```sh
 v test .
-v run cmd/examples/basic_sse.v
-v run cmd/examples/full_example.v
+v run cmd/examples/basic.v
+v run cmd/examples/complete.v
 ```
 
-Both commands run from the repository root; `full_example.v` demonstrates the
-veb adapter.
+Both commands run from the repository root; `complete.v` demonstrates the veb
+adapter.
