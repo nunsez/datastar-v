@@ -1,6 +1,5 @@
 module datastar
 
-import json2
 import strings
 
 @[params]
@@ -69,7 +68,7 @@ pub fn prefetch(urls []string, options ExecuteScriptOptions) !Event {
 	}
 	mut attributes := options.attributes.clone()
 	attributes['type'] = 'speculationrules'
-	return execute_script(json2.encode(rules),
+	return execute_script(script_safe(rules),
 		event_id:       options.event_id
 		retry_duration: options.retry_duration
 		auto_remove:    false
@@ -96,16 +95,16 @@ pub fn dispatch_custom_event[T](event_name string, detail T, options DispatchCus
 	elements_js := if options.selector == '' || options.selector == 'document' {
 		'[document]'
 	} else {
-		'document.querySelectorAll(${json2.encode(options.selector)})'
+		'document.querySelectorAll(${script_safe(options.selector)})'
 	}
 	js := '
 {
 	const elements = ${elements_js};
-	const event = new CustomEvent(${json2.encode(event_name)}, {
+	const event = new CustomEvent(${script_safe(event_name)}, {
 		bubbles: ${options.bubbles},
 		cancelable: ${options.cancelable},
 		composed: ${options.composed},
-		detail: ${json2.encode(detail)},
+		detail: ${script_safe(detail)},
 	});
 	elements.forEach((element) => {
 		element.dispatchEvent(event);

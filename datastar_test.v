@@ -1,5 +1,6 @@
 module datastar
 
+import json2
 import net.http
 import net.urllib
 import strings
@@ -923,4 +924,71 @@ fn test_read_signals_get_empty_datastar_value() ! {
 		return
 	}
 	assert false
+}
+
+// A `</script>` in an interpolated value must not close the injected script
+// element, otherwise the rest of the payload is parsed as markup (XSS).
+const script_breakout = '</script><img src=x onerror=alert(1)>'
+
+fn test_script_safe_escapes_script_breakout() {
+	out := script_safe(script_breakout)
+	assert !out.contains('<')
+	assert !out.contains('>')
+	assert out.contains(r'\u003c/script\u003e')
+	// The escaping must stay valid JSON and decode back to the original value.
+	decoded := json2.decode[string](out)!
+	assert decoded == script_breakout
+}
+
+fn test_script_safe_keeps_plain_values() {
+	assert script_safe('Alice') == '"Alice"'
+	assert script_safe(42) == '42'
+	assert script_safe(true) == 'true'
+	assert script_safe({
+		'x': 1
+	}) == '{"x":1}'
+}
+
+fn test_script_safe_escapes_ampersand() {
+	assert script_safe('a&b') == r'"a\u0026b"'
+}
+
+fn test_script_safe_escapes_line_separators() {
+	out := script_safe('a\u2028b\u2029c')
+	assert !out.contains('\u2028')
+	assert !out.contains('\u2029')
+	assert out == r'"a\u2028b\u2029c"'
+}
+
+fn test_dispatch_custom_event_escapes_detail() ! {
+	e := dispatch_custom_event('ping', {
+		'msg': script_breakout
+	})!
+	assert !e.text().contains('<img')
+	assert e.text().contains(r'detail: {"msg":"\u003c/script\u003e')
+}
+
+fn test_dispatch_custom_event_escapes_event_name() ! {
+	e := dispatch_custom_event(script_breakout, map[string]string{})!
+	assert !e.text().contains('<img')
+	assert e.text().contains(r'new CustomEvent("\u003c/script\u003e')
+}
+
+fn test_dispatch_custom_event_escapes_selector() ! {
+	e := dispatch_custom_event('ping', map[string]string{}, selector: script_breakout)!
+	assert !e.text().contains('<img')
+	assert e.text().contains(r'document.querySelectorAll("\u003c/script\u003e')
+}
+
+fn test_execute_script_with_script_safe_value() ! {
+	name := script_safe(script_breakout)
+	e := execute_script('console.log(${name})')!
+	assert !e.text().contains('<img')
+	assert e.text().contains(r'console.log("\u003c/script\u003e')
+}
+
+fn test_prefetch_escapes_urls() ! {
+	e := prefetch(['/a</script><img src=x>'])!
+	assert !e.text().contains('<img')
+	assert e.text().contains(r'/a\u003c/script\u003e\u003cimg src=x\u003e')
 }

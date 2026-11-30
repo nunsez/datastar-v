@@ -55,19 +55,25 @@ mut sse := datastar.new_sse(mut writer, write_headers: false)!
 
 There are no `console_log`, `console_error`, `redirect` or `replace_url`
 helpers. Write that JavaScript yourself and pass it to `execute_script`, the
-same way the Rust SDK uses `ExecuteScript::new(...)`. Use `json2.encode` to
-escape values embedded into scripts:
+same way the Rust SDK uses `ExecuteScript::new(...)`. Use `script_safe` for
+every value embedded into a script:
 
 ```v
-import json2
-
-name := json2.encode('Alice')
+name := datastar.script_safe('Alice')
 sse.write(datastar.execute_script('console.log(${name})')!)!
 ```
 
+`json2.encode` is **not** enough here. A value containing `</script>` closes the
+injected `<script>` element early and the rest of the payload is parsed as
+markup, which is an XSS vector as soon as the value comes from a request.
+`script_safe` encodes the value as JSON and escapes `<`, `>`, `&`, `U+2028` and
+`U+2029`, so the element cannot be terminated from inside. The output is still
+valid JSON, so the decoded value is unchanged. `dispatch_custom_event` and
+`prefetch` use it internally.
+
 Two helpers carry non-trivial logic and therefore live in core: `prefetch`
 (speculation rules, `type="speculationrules"`) and `dispatch_custom_event`
-(CustomEvent with flags and escaped detail).
+(CustomEvent with flags and an escaped detail).
 
 Every core constructor returns an `Event` value; nothing is sent until you
 write it. This keeps construction separate from delivery:
