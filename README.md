@@ -51,6 +51,10 @@ the transport already sent headers, for example in tests:
 mut sse := datastar.new_sse(mut writer, write_headers: false)!
 ```
 
+`headers` may add headers and refine `Content-Type` (`text/event-stream;
+charset=utf-8`), but not replace it: the client picks the handler by the media
+type, so a different one breaks the stream.
+
 A stream does not own its transport by default: `close()` flushes and stops,
 which is right when something else manages the connection. When the stream does
 own it, pass a `Closer` so that `close()` releases it, and so that a failed

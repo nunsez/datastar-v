@@ -20,6 +20,8 @@ mut:
 pub fn new_sse(mut writer io.Writer, options SSEOptions) !&ServerSentEventGenerator {
 	if options.write_headers {
 		write_sse_headers(mut writer, options.headers)!
+	} else if options.headers.len > 0 {
+		return error('new_sse: headers are not written when write_headers is false')
 	}
 	mut sse := &ServerSentEventGenerator{
 		writer:  writer
@@ -30,10 +32,61 @@ pub fn new_sse(mut writer io.Writer, options SSEOptions) !&ServerSentEventGenera
 	return sse
 }
 
+// is_header_name reports whether `name` is an RFC 7230 token, the only thing a
+// header name may be.
+fn is_header_name(name string) bool {
+	if name == '' {
+		return false
+	}
+	for c in name {
+		if (c >= `a` && c <= `z`) || (c >= `A` && c <= `Z`) || (c >= `0` && c <= `9`) {
+			continue
+		}
+		if c !in [`!`, `#`, `$`, `%`, `&`, `'`, `*`, `+`, `-`, `.`, `^`, `_`, 0x60, `|`, `~`] {
+			return false
+		}
+	}
+	return true
+}
+
+// is_header_value reports whether `value` can be written into a header line. A
+// CR, LF or NUL would end the line and let the caller inject another header.
+fn is_header_value(value string) bool {
+	for c in value {
+		if c == `\r` || c == `\n` || c < 0x20 && c != `\t` || c == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// write_sse_headers writes the status line and the SSE headers, with `extra`
+// merged in. Header names are matched case-insensitively, so an override cannot
+// add a duplicate header. Content-Type may be refined (`text/event-stream;
+// charset=utf-8`) but not replaced: the Datastar client picks the handler by it.
 fn write_sse_headers(mut writer io.Writer, extra map[string]string) ! {
 	mut headers := sse_headers.clone()
 	for key, value in extra {
-		headers[key] = value
+		if !is_header_name(key) {
+			return error('new_sse: invalid header name `${key}`')
+		}
+		if !is_header_value(value) {
+			return error('new_sse: header `${key}` contains a line break')
+		}
+		mut name := key
+		for existing in headers.keys() {
+			if existing.to_lower() == key.to_lower() {
+				name = existing
+				break
+			}
+		}
+		if name.to_lower() == 'content-type' {
+			media_type := value.all_before(';').trim_space().to_lower()
+			if media_type != sse_content_type {
+				return error('new_sse: Content-Type must be ${sse_content_type}, not `${media_type}`')
+			}
+		}
+		headers[name] = value
 	}
 	mut sb := strings.new_builder(128)
 	sb.write_string('HTTP/1.1 200 OK\r\n')

@@ -659,7 +659,7 @@ fn test_patch_elements_view_transition_without_selector() ! {
 
 fn test_patch_elements_remove_mode_with_elements() ! {
 	mut writer, mut sse := new_test_sse()!
-	send_patch_elements(mut sse, '<div>x</div>', mode: .remove)!
+	send_patch_elements(mut sse, '<div>x</div>', selector: '#x', mode: .remove)!
 	output := writer.str()
 	assert output.contains('data: mode remove')
 	assert output.contains('data: elements <div>x</div>')
@@ -820,7 +820,7 @@ fn test_patch_elements_all_modes() ! {
 	for mode in [ElementPatchMode.outer, .inner, .remove, .replace, .prepend, .append, .before,
 		.after] {
 		mut writer, mut sse := new_test_sse()!
-		send_patch_elements(mut sse, '<div>x</div>', mode: mode)!
+		send_patch_elements(mut sse, '<div>x</div>', selector: '#x', mode: mode)!
 		output := writer.str()
 		if mode == .outer {
 			assert !output.contains('data: mode')
@@ -1314,4 +1314,79 @@ fn test_execute_script_accepts_alpine_style_attribute_names() ! {
 	assert e.text().contains('@click="go()"')
 	assert e.text().contains(':class="active"')
 	assert e.text().contains('x-on:click="go()"')
+}
+
+fn test_patch_elements_requires_a_selector_outside_outer_and_replace() {
+	// The client throws PatchElementsExpectedSelector for these, so fail here.
+	for mode in [ElementPatchMode.inner, .remove, .prepend, .append, .before, .after] {
+		patch_elements('<div>x</div>', mode: mode) or {
+			assert err.msg().contains('selector is required unless mode is .outer or .replace')
+			continue
+		}
+		assert false, mode.str()
+	}
+	patch_elements('<div>x</div>')!
+	patch_elements('<div id="x">x</div>', mode: .replace)!
+}
+
+fn test_sse_headers_override_is_case_insensitive() ! {
+	mut writer := &MemoryWriter{}
+	mut sse := new_sse(mut writer,
+		headers: {
+			'content-type': 'text/event-stream; charset=utf-8'
+		}
+	)!
+	output := writer.str()
+	assert output.count('Content-Type:') == 1
+	assert output.contains('Content-Type: text/event-stream; charset=utf-8\r\n')
+	sse.close()!
+}
+
+fn test_sse_headers_must_keep_the_content_type() {
+	new_sse(mut &MemoryWriter{},
+		headers: {
+			'Content-Type': 'text/html'
+		}
+	) or {
+		assert err.msg().contains('Content-Type must be text/event-stream')
+		return
+	}
+	assert false
+}
+
+fn test_sse_headers_reject_a_line_break() {
+	new_sse(mut &MemoryWriter{},
+		headers: {
+			'X-Extra': 'a\r\nX-Injected: 1'
+		}
+	) or {
+		assert err.msg().contains('header `X-Extra` contains a line break')
+		return
+	}
+	assert false
+}
+
+fn test_sse_headers_reject_an_invalid_name() {
+	new_sse(mut &MemoryWriter{},
+		headers: {
+			'X Bad': 'value'
+		}
+	) or {
+		assert err.msg().contains('invalid header name')
+		return
+	}
+	assert false
+}
+
+fn test_sse_headers_without_write_headers_are_rejected() {
+	new_sse(mut &MemoryWriter{},
+		write_headers: false
+		headers:       {
+			'X-Extra': 'value'
+		}
+	) or {
+		assert err.msg().contains('headers are not written when write_headers is false')
+		return
+	}
+	assert false
 }

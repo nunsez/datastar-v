@@ -1,9 +1,5 @@
 module datastar
 
-import json2
-
-pub type Jsonifiable = json2.Any
-
 // Flusher flushes the transport after every frame. Pass one through
 // `SSEOptions.flusher` when the writer buffers, otherwise frames can sit in the
 // buffer instead of reaching the client.

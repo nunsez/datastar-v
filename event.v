@@ -100,6 +100,11 @@ pub fn patch_elements(elements string, options PatchElementsOptions) !Event {
 	if elements == '' && options.mode != .remove {
 		return error('patch_elements: elements must not be empty unless mode is remove')
 	}
+	// The client only falls back to the elements' own ids for these two modes;
+	// every other mode needs a target.
+	if options.selector == '' && options.mode !in [.outer, .replace] {
+		return error('patch_elements: selector is required unless mode is .outer or .replace')
+	}
 	if has_sse_break(options.selector) {
 		return error('patch_elements: selector must not contain a newline')
 	}
