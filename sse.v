@@ -8,6 +8,7 @@ pub struct ServerSentEventGenerator {
 mut:
 	writer  io.Writer
 	flusher ?Flusher
+	closer  ?Closer
 	mu      sync.Mutex
 	closed  bool
 }
@@ -19,6 +20,7 @@ pub fn new_sse(mut writer io.Writer, options SSEOptions) !&ServerSentEventGenera
 	mut sse := &ServerSentEventGenerator{
 		writer:  writer
 		flusher: options.flusher
+		closer:  options.closer
 	}
 	sse.flush()!
 	return sse
@@ -44,6 +46,22 @@ fn (mut sse ServerSentEventGenerator) flush() ! {
 	}
 }
 
+// release_closer closes the underlying resource at most once. Errors are
+// ignored: the stream is already unusable at every call site.
+fn (mut sse ServerSentEventGenerator) release_closer() {
+	if mut c := sse.closer {
+		sse.closer = none
+		c.close() or {}
+	}
+}
+
+// abort marks the stream closed and releases the transport. A stream that failed
+// to write cannot be used again, so the connection is not left to the caller.
+fn (mut sse ServerSentEventGenerator) abort() {
+	sse.closed = true
+	sse.release_closer()
+}
+
 // write sends one Event to the stream.
 pub fn (mut sse ServerSentEventGenerator) write(event Event) ! {
 	sse.mu.lock()
@@ -54,11 +72,11 @@ pub fn (mut sse ServerSentEventGenerator) write(event Event) ! {
 		return error('SSE stream is closed')
 	}
 	sse.writer.write(event.text().bytes()) or {
-		sse.closed = true
+		sse.abort()
 		return error('failed to write SSE event: ${err}')
 	}
 	sse.flush() or {
-		sse.closed = true
+		sse.abort()
 		return error('failed to flush SSE event: ${err}')
 	}
 }
@@ -72,25 +90,39 @@ pub fn (mut sse ServerSentEventGenerator) send_keepalive() ! {
 		return error('SSE stream is closed')
 	}
 	sse.writer.write(': keepalive\n\n'.bytes()) or {
-		sse.closed = true
+		sse.abort()
 		return error('failed to write SSE keepalive: ${err}')
 	}
 	sse.flush() or {
-		sse.closed = true
+		sse.abort()
 		return error('failed to flush SSE keepalive: ${err}')
 	}
 }
 
+// close ends the stream. It flushes the last frame, then closes the transport
+// when a `Closer` was provided, and can be called more than once: the closer is
+// released exactly once, even when an earlier write or flush already failed.
 pub fn (mut sse ServerSentEventGenerator) close() ! {
 	sse.mu.lock()
 	defer {
 		sse.mu.unlock()
 	}
-	if sse.closed {
-		return
+	mut err_msg := ''
+	if !sse.closed {
+		sse.closed = true
+		sse.flush() or { err_msg = 'failed to flush SSE stream: ${err}' }
 	}
-	sse.flush()!
-	sse.closed = true
+	if mut c := sse.closer {
+		sse.closer = none
+		c.close() or {
+			if err_msg == '' {
+				err_msg = 'failed to close SSE stream: ${err}'
+			}
+		}
+	}
+	if err_msg != '' {
+		return error(err_msg)
+	}
 }
 
 pub fn (mut sse ServerSentEventGenerator) is_closed() bool {

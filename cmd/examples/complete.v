@@ -38,6 +38,9 @@ pub fn (mut app App) increment(mut ctx Context) veb.Result {
 		eprintln('failed to start SSE: ${err}')
 		return veb.no_result()
 	}
+	defer {
+		sse.close() or {}
+	}
 	app.counter++
 	patch_event := datastar.patch_elements('<div id="counter">${app.counter}</div>',
 		selector: '#counter'
@@ -67,7 +70,6 @@ pub fn (mut app App) increment(mut ctx Context) veb.Result {
 		eprintln('failed to send event: ${err}')
 		return veb.no_result()
 	}
-	sse.close() or {}
 	return veb.no_result()
 }
 
@@ -79,6 +81,9 @@ pub fn (app &App) greet(mut ctx Context) veb.Result {
 	mut sse := datastar_veb.start_sse(mut ctx.Context) or {
 		eprintln('failed to start SSE: ${err}')
 		return veb.no_result()
+	}
+	defer {
+		sse.close() or {}
 	}
 	signals_event := datastar.patch_signals_value({
 		'greeting': 'Hello, ${signals.name}!'
@@ -100,7 +105,6 @@ pub fn (app &App) greet(mut ctx Context) veb.Result {
 		eprintln('failed to send event: ${err}')
 		return veb.no_result()
 	}
-	sse.close() or {}
 	return veb.no_result()
 }
 

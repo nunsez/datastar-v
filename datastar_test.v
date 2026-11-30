@@ -992,3 +992,115 @@ fn test_prefetch_escapes_urls() ! {
 	assert !e.text().contains('<img')
 	assert e.text().contains(r'/a\u003c/script\u003e\u003cimg src=x\u003e')
 }
+
+// ClosableWriter records the order of flush and close calls, so the transport
+// lifecycle of a stream can be asserted.
+struct ClosableWriter {
+mut:
+	log         []string
+	fail_write  bool
+	fail_flush  bool
+	fail_close  bool
+	close_count int
+}
+
+fn (mut w ClosableWriter) write(data []u8) !int {
+	if w.fail_write {
+		return error('write failed')
+	}
+	return data.len
+}
+
+fn (mut w ClosableWriter) flush() ! {
+	w.log << 'flush'
+	if w.fail_flush {
+		return error('flush failed')
+	}
+}
+
+fn (mut w ClosableWriter) close() ! {
+	w.close_count++
+	w.log << 'close'
+	if w.fail_close {
+		return error('close failed')
+	}
+}
+
+fn test_sse_close_releases_closer() ! {
+	mut writer := &ClosableWriter{}
+	mut sse := new_sse(mut writer, write_headers: false, flusher: writer, closer: writer)!
+	send_raw(mut sse, .patch_signals, ['signals {}'])!
+	sse.close()!
+	// new_sse flushes once, the write flushes once, close flushes once.
+	assert writer.log == ['flush', 'flush', 'flush', 'close']
+	assert writer.close_count == 1
+	assert sse.is_closed()
+}
+
+fn test_sse_close_releases_closer_once() ! {
+	mut writer := &ClosableWriter{}
+	mut sse := new_sse(mut writer, write_headers: false, closer: writer)!
+	sse.close()!
+	sse.close()!
+	assert writer.close_count == 1
+}
+
+fn test_sse_without_closer_does_not_close_anything() ! {
+	mut writer := &ClosableWriter{}
+	mut sse := new_sse(mut writer, write_headers: false)!
+	sse.close()!
+	assert writer.close_count == 0
+}
+
+fn test_sse_write_error_releases_closer() ! {
+	mut writer := &ClosableWriter{
+		fail_write: true
+	}
+	mut sse := new_sse(mut writer, write_headers: false, closer: writer)!
+	send_raw(mut sse, .patch_signals, ['signals {}']) or {
+		assert err.msg().contains('failed to write')
+		assert sse.is_closed()
+		assert writer.close_count == 1
+		return
+	}
+	assert false
+}
+
+fn test_sse_flush_error_releases_closer() ! {
+	mut writer := &ClosableWriter{}
+	mut sse := new_sse(mut writer, write_headers: false, flusher: writer, closer: writer)!
+	writer.fail_flush = true
+	send_raw(mut sse, .patch_signals, ['signals {}']) or {
+		assert err.msg().contains('failed to flush')
+		assert writer.close_count == 1
+		return
+	}
+	assert false
+}
+
+fn test_sse_close_error_is_reported_and_closer_released() ! {
+	mut writer := &ClosableWriter{
+		fail_close: true
+	}
+	mut sse := new_sse(mut writer, write_headers: false, closer: writer)!
+	sse.close() or {
+		assert err.msg().contains('failed to close SSE stream')
+		assert sse.is_closed()
+		assert writer.close_count == 1
+		// A second close must not retry the failed closer.
+		sse.close() or { assert err.msg().contains('failed to close') }
+		assert writer.close_count == 1
+		return
+	}
+	assert false
+}
+
+fn test_sse_close_after_write_failure_does_not_reclose() ! {
+	mut writer := &ClosableWriter{
+		fail_write: true
+	}
+	mut sse := new_sse(mut writer, write_headers: false, closer: writer)!
+	send_raw(mut sse, .patch_signals, ['signals {}']) or {}
+	sse.close()!
+	assert writer.close_count == 1
+}

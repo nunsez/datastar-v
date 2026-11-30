@@ -51,6 +51,17 @@ the transport already sent headers, for example in tests:
 mut sse := datastar.new_sse(mut writer, write_headers: false)!
 ```
 
+A stream does not own its transport by default: `close()` flushes and stops,
+which is right when something else manages the connection. When the stream does
+own it, pass a `Closer` so that `close()` releases it, and so that a failed
+write releases it immediately instead of leaking it:
+
+```v
+mut sse := datastar.new_sse(mut conn, closer: conn)!
+```
+
+The veb adapter does this for you (see below).
+
 ### Client-side JavaScript
 
 There are no `console_log`, `console_error`, `redirect` or `replace_url`
@@ -127,13 +138,20 @@ import datastar
 import datastar.datastar_veb
 
 mut sse := datastar_veb.start_sse(mut ctx)!
+defer {
+	sse.close() or {}
+}
 sse.write(datastar.patch_signals_value({'count': 1})!)!
-sse.close()!
 ```
 
+`start_sse` calls `takeover_conn()`, and veb hands the connection to the handler:
+*you* are responsible for closing it. The adapter therefore registers the
+connection as the stream's `Closer`, so `sse.close()` flushes the last frame and
+closes the TCP connection. Always call `close()` — a stream that is never closed
+leaks its file descriptor.
+
 If `start_sse` fails, log the error and return `veb.no_result()`: veb may
-already own the connection. `start_sse` calls `takeover_conn()`, so the
-underlying connection is managed by veb; `sse.close()` only ends the SSE stream.
+already own the connection.
 
 ### One-shot responses
 
