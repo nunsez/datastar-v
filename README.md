@@ -103,9 +103,13 @@ supports `event_id`, `retry_duration`, `auto_remove`, `attributes` and
 
 ## Reading signals
 
-`read_signals` returns a decoded value. `GET` and `DELETE` requests use the
-`datastar` query parameter; other methods use the request body. Missing or
-empty signals are a parse error.
+`read_signals` returns a decoded value. Where the client puts the signals depends
+on the HTTP method, not on the action name:
+
+| Request | Payload |
+|---|---|
+| `GET`, `DELETE` | `datastar` query parameter, URL-encoded JSON |
+| everything else | request body, JSON |
 
 ```v
 struct Signals {
@@ -121,15 +125,81 @@ With veb:
 signals := datastar_veb.read_signals[Signals](&ctx)!
 ```
 
-`is_datastar_request` checks for the `Datastar-Request` header, the same way
-Rust's optional extractor decides whether a request came from Datastar:
+Missing or empty signals are a parse error, and so is a malformed payload: the
+two cases are not distinguishable by the current API, so a handler that treats
+"no signals" as normal writes `or { Signals{} }` and also swallows client bugs.
+
+### Signals are JSON only
+
+Datastar's `contentType: 'form'` does **not** send signals. The client sends the
+form's fields (`application/x-www-form-urlencoded` or `multipart/form-data`), and
+for `GET`/`DELETE` it appends them to the query string without a `datastar` key.
+`read_signals` therefore has nothing to decode in form mode:
+
+```html
+<!-- no signals reach read_signals here -->
+<form data-on:submit="@post('/x', { contentType: 'form' })">
+```
+
+Read form fields through veb instead: for `POST`/`PUT`/`PATCH` it parses
+form-urlencoded, multipart and JSON bodies into `ctx.form`, and `ctx.query`
+holds the query string for `GET`/`DELETE`.
 
 ```v
-if !datastar.is_datastar_request(&ctx.req) {
-	return ctx.text('not a Datastar request')
-}
-signals := datastar.read_signals[Signals](&ctx.req)!
+name := ctx.form['name'] or { '' }
 ```
+
+Use form mode for progressive enhancement of an existing `<form>`, and JSON mode
+(the default) when the handler needs typed signals.
+
+### CSRF with Datastar
+
+`veb.csrf.protect` reads the token from `ctx.form[config.token_name]`, and veb
+flattens a **top-level** JSON body into `ctx.form` as well (`parse_json_form`).
+A Datastar JSON request therefore passes the check when the token is a top-level
+signal:
+
+```html
+<form data-signals="{csrftoken: '@{ctx.csrf_token}'}">
+	<button data-on:click="@post('/collections/favorites/toggle')">Save</button>
+</form>
+```
+
+Two constraints: the key must match `CsrfConfig.token_name` (default
+`csrftoken`) and it must be top-level — nested objects are skipped when a JSON
+body is flattened. A token inside a nested signal is invisible to `protect`.
+
+There is no header fallback: `veb.csrf` offers only `protect`, which reads
+`ctx.form`, and no standalone token validation, so a custom `X-CSRF-Token`
+header cannot be checked without reimplementing the HMAC verification. Until
+`veb.csrf` accepts a configurable header, put the token in the signals or stay
+in form mode.
+
+CSRF tokens are client-supplied in both cases; the protection comes from the
+cookie-bound HMAC and from `check_origin_and_referer`, which `protect` performs,
+so keep calling `protect` rather than comparing the token yourself.
+
+### Guarding SSE routes
+
+A route that answers with SSE renders a raw frame when it is opened in a browser
+or fetched by anything that is not Datastar. `is_datastar_request` checks for the
+`Datastar-Request` header — the same way Rust's optional extractor decides
+whether a request came from Datastar — and it is set in every content type,
+including form mode:
+
+```v
+@['/characters/search']
+pub fn (app &App) search(mut ctx Context) veb.Result {
+	if !datastar.is_datastar_request(&ctx.req) {
+		return ctx.redirect('/characters')
+	}
+	signals := datastar_veb.read_signals[SearchSignals](&ctx.Context) or { SearchSignals{} }
+	// ...
+}
+```
+
+Prefer a redirect or a full page over an error: the route is still a valid URL
+for a browser, and it only speaks SSE to a Datastar client.
 
 ## veb adapter
 
