@@ -4,6 +4,7 @@ import json2
 import net.http
 import net.urllib
 import strings
+import time
 
 struct MemoryWriter {
 mut:
@@ -1389,4 +1390,115 @@ fn test_sse_headers_without_write_headers_are_rejected() {
 		return
 	}
 	assert false
+}
+
+// SlowWriter is a plain buffered writer: it is not thread-safe, like the
+// transports the stream is normally given, and it appends byte by byte so that a
+// frame written without the stream lock would visibly interleave with another.
+struct SlowWriter {
+mut:
+	buf []u8
+}
+
+fn (mut w SlowWriter) write(data []u8) !int {
+	for byte in data {
+		w.buf << byte
+	}
+	return data.len
+}
+
+fn (mut w SlowWriter) str() string {
+	return w.buf.bytestr()
+}
+
+fn write_frames(mut sse ServerSentEventGenerator, task int, count int, done chan int) {
+	defer {
+		done <- task
+	}
+	for n in 0 .. count {
+		event := patch_signals_value({
+			'task': task
+			'n':    n
+		}) or { return }
+		sse.write(event) or { return }
+	}
+}
+
+fn test_concurrent_writes_are_serialized() ! {
+	mut writer := &SlowWriter{}
+	mut sse := new_sse(mut writer, write_headers: false)!
+	tasks := 4
+	per_task := 25
+	done := chan int{cap: tasks}
+	for task in 0 .. tasks {
+		spawn write_frames(mut sse, task, per_task, done)
+	}
+	for _ in 0 .. tasks {
+		_ := <-done
+	}
+	sse.close()!
+	output := writer.str()
+	// The writer is not thread-safe, so the frames stay whole only because each
+	// one is written under the stream lock. Drop the lock in `write` and this
+	// fails on torn frames.
+	assert output.count('event: datastar-patch-signals\n') == tasks * per_task
+	assert output.count('data: signals ') == tasks * per_task
+	assert output.count('\n\n') == tasks * per_task
+	assert output.ends_with('\n\n')
+}
+
+// BlockingWriter stops inside its first write until the test releases it, so the
+// stream lock is held for a known, controlled amount of time.
+struct BlockingWriter {
+mut:
+	started chan bool
+	release chan bool
+	buf     []u8
+}
+
+fn (mut w BlockingWriter) write(data []u8) !int {
+	w.started <- true
+	_ := <-w.release
+	w.buf << data
+	return data.len
+}
+
+fn (mut w BlockingWriter) str() string {
+	return w.buf.bytestr()
+}
+
+fn write_one(mut sse ServerSentEventGenerator, event Event) {
+	sse.write(event) or {}
+}
+
+fn close_stream(mut sse ServerSentEventGenerator, closed chan bool) {
+	sse.close() or {}
+	closed <- true
+}
+
+// close() must not finish while a write is in flight: the transport is released
+// at that point, so a late frame would be lost or truncated.
+fn test_close_waits_for_the_write_in_flight() ! {
+	started := chan bool{cap: 1}
+	release := chan bool{cap: 1}
+	closed := chan bool{cap: 1}
+	mut writer := &BlockingWriter{
+		started: started
+		release: release
+	}
+	mut sse := new_sse(mut writer, write_headers: false)!
+	spawn write_one(mut sse, patch_signals('{"n":1}')!)
+	_ := <-started
+	spawn close_stream(mut sse, closed)
+	select {
+		_ := <-closed {
+			assert false, 'close() returned while a write was in flight'
+		}
+		50 * time.millisecond {
+		}
+	}
+	release <- true
+	_ := <-closed
+	assert sse.is_closed()
+	assert writer.str().contains('data: signals {"n":1}')
 }
