@@ -37,7 +37,11 @@ fn is_valid_attribute_name(name string) bool {
 fn build_script_tag(script string, options ExecuteScriptOptions) !string {
 	mut attrs := []string{cap: options.attributes.len + options.raw_attributes.len + 1}
 	attrs << options.raw_attributes
-	for key, value in options.attributes {
+	// Sorted, so the same options always produce the same tag.
+	mut keys := options.attributes.keys()
+	keys.sort()
+	for key in keys {
+		value := options.attributes[key]
 		if !is_valid_attribute_name(key) {
 			return error('execute_script: invalid attribute name `${key}`')
 		}

@@ -88,10 +88,13 @@ fn write_sse_headers(mut writer io.Writer, extra map[string]string) ! {
 		}
 		headers[name] = value
 	}
+	// Sorted, so the same options always produce the same bytes.
+	mut names := headers.keys()
+	names.sort()
 	mut sb := strings.new_builder(128)
 	sb.write_string('HTTP/1.1 200 OK\r\n')
-	for key, value in headers {
-		sb.write_string('${key}: ${value}\r\n')
+	for name in names {
+		sb.write_string('${name}: ${headers[name]}\r\n')
 	}
 	sb.write_string('\r\n')
 	writer.write(sb.str().bytes())!

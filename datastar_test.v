@@ -3,22 +3,24 @@ module datastar
 import json2
 import net.http
 import net.urllib
-import strings
 import time
 
+// MemoryWriter keeps the bytes it was given. `str` is not `strings.Builder.str`,
+// which empties the builder: tests read the output more than once.
 struct MemoryWriter {
 mut:
-	buf strings.Builder
+	buf []u8
 }
 
 fn (mut w MemoryWriter) write(data []u8) !int {
-	return w.buf.write(data)
+	w.buf << data
+	return data.len
 }
 
 fn (mut w MemoryWriter) flush() ! {}
 
 fn (mut w MemoryWriter) str() string {
-	return w.buf.str()
+	return w.buf.bytestr()
 }
 
 fn new_test_sse() !(&MemoryWriter, &ServerSentEventGenerator) {
@@ -155,17 +157,17 @@ fn test_sse_headers() ! {
 	mut writer := &MemoryWriter{}
 	mut sse := new_sse(mut writer,
 		headers: {
-			'X-Test': 'yes'
+			'X-Test':  'yes'
+			'A-First': 'yes'
 		}
 	)!
-	output := writer.str()
-	assert output.starts_with('HTTP/1.1 200 OK\r\n')
-	assert output.contains('Cache-Control: no-cache\r\n')
-	assert output.contains('Connection: keep-alive\r\n')
-	assert output.contains('Content-Type: text/event-stream\r\n')
-	assert output.contains('X-Accel-Buffering: no\r\n')
-	assert output.contains('X-Test: yes\r\n')
-	assert output.ends_with('\r\n\r\n')
+	// The order is fixed, so the same options always write the same bytes: the
+	// extra header sorts before the defaults instead of landing wherever the map
+	// happens to iterate.
+	assert writer.str() == 'HTTP/1.1 200 OK\r\n' +
+		'A-First: yes\r\n' + 'Cache-Control: no-cache\r\n' + 'Connection: keep-alive\r\n' +
+		'Content-Type: text/event-stream\r\n' + 'X-Accel-Buffering: no\r\n' +
+		'X-Test: yes\r\n' + '\r\n'
 	sse.close()!
 }
 
@@ -695,6 +697,21 @@ fn test_execute_script_map_attribute() ! {
 	)!
 	output := writer.str()
 	assert output.contains('<script type="module">run()</script>')
+}
+
+fn test_execute_script_sorts_map_attributes() ! {
+	mut writer, mut sse := new_test_sse()!
+	send_execute_script(mut sse, 'run()',
+		auto_remove:    false
+		raw_attributes: ['type="module"']
+		attributes:     {
+			'nonce': 'n1'
+			'defer': ''
+			'async': ''
+		}
+	)!
+	// Raw attributes first, then the map ones in key order: async, defer, nonce.
+	assert writer.str().contains('<script type="module" async defer nonce="n1">run()</script>')
 }
 
 fn test_execute_script_raw_and_map_attributes() ! {
