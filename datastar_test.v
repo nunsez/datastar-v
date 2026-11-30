@@ -735,20 +735,6 @@ fn test_patch_signals_value_struct() ! {
 	assert output.contains('data: signals {"foo":"x","n":3}')
 }
 
-fn test_patch_signals_value_array() ! {
-	mut writer, mut sse := new_test_sse()!
-	send_patch_signals_value(mut sse, [1, 2])!
-	output := writer.str()
-	assert output.contains('data: signals [1,2]')
-}
-
-fn test_patch_signals_value_bool() ! {
-	mut writer, mut sse := new_test_sse()!
-	send_patch_signals_value(mut sse, true)!
-	output := writer.str()
-	assert output.contains('data: signals true')
-}
-
 fn test_patch_signals_value_nested() ! {
 	mut writer, mut sse := new_test_sse()!
 	send_patch_signals_value(mut sse, {
@@ -1198,4 +1184,76 @@ fn test_read_signals_default_in_or_block() {
 		data:   '{"foo":"bar"}'
 	}
 	assert (read_signals[TestSignals](&found) or { fallback }).foo == 'bar'
+}
+
+fn test_datastar_url() {
+	url := datastar_url('/characters/search', {
+		'q': 'Live & loud'
+	})
+	assert url == '/characters/search?datastar=%7B%22q%22%3A%22Live+%26+loud%22%7D'
+}
+
+fn test_datastar_url_appends_to_an_existing_query() {
+	assert datastar_url('/x?page=2', {
+		'q': 'a'
+	}) == '/x?page=2&datastar=%7B%22q%22%3A%22a%22%7D'
+	// A trailing separator is not doubled.
+	assert datastar_url('/x?', {
+		'q': 'a'
+	}) == '/x?datastar=%7B%22q%22%3A%22a%22%7D'
+	assert datastar_url('/x?page=2&', {
+		'q': 'a'
+	}) == '/x?page=2&datastar=%7B%22q%22%3A%22a%22%7D'
+}
+
+fn test_datastar_url_with_empty_path() {
+	assert datastar_url('', {
+		'q': 'a'
+	}) == '?datastar=%7B%22q%22%3A%22a%22%7D'
+}
+
+fn test_datastar_url_round_trips_through_read_signals() {
+	url := datastar_url('/characters/search', TestSignals{
+		foo: 'a b&c=d#e+f?g'
+		n:   3
+	})
+	req := http.Request{
+		method: .get
+		url:    url
+	}
+	signals := read_signals[TestSignals](&req)!
+	assert signals.foo == 'a b&c=d#e+f?g'
+	assert signals.n == 3
+}
+
+fn test_patch_signals_rejects_invalid_json() {
+	patch_signals('{"count":') or {
+		assert err.msg().contains('not valid JSON')
+		return
+	}
+	assert false
+}
+
+fn test_patch_signals_rejects_non_object_json() {
+	// The client applies a patch with `for (let k in patch)`: an array writes
+	// numeric keys into the signals store, and every other non-object is a silent
+	// no-op. Both are rejected here instead.
+	for payload in ['[1,2]', '"text"', 'null', '42', 'true'] {
+		patch_signals(payload) or {
+			assert err.msg().contains('must be a JSON object')
+			continue
+		}
+		assert false, payload
+	}
+	patch_signals_value([1, 2]) or {
+		assert err.msg().contains('must be a JSON object')
+		return
+	}
+	assert false
+}
+
+fn test_patch_signals_data_stays_low_level() {
+	// `patch_signals_data` is the raw builder and does not validate: callers that
+	// need full control build the event themselves.
+	assert patch_signals_data('not json') == ['signals not json']
 }

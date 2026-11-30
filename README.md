@@ -316,6 +316,38 @@ formatted SSE frame with `raw_event` and write it the same way. `Event.text()`
 still exposes the frame for the one-shot adapter. The default retry duration is
 `1000` ms and is omitted when it equals the default.
 
+`patch_signals` and `patch_signals_value` validate their payload: it must be a
+JSON **object**. The client applies a patch with `for (let k in patch)`, so
+invalid JSON is a silent no-op and an array writes numeric keys into the signals
+store. `patch_signals_data` is the raw builder and does not validate.
+
+## Testing
+
+`datastar_url` builds the URL a `GET`/`DELETE` Datastar request uses, with the
+signals JSON-encoded and query-escaped:
+
+```v
+url := datastar.datastar_url('/characters/search', {'q': 'Live & loud'})
+// /characters/search?datastar=%7B%22q%22%3A%22Live+%26+loud%22%7D
+
+req := http.Request{
+	method: .get
+	url:    url
+}
+signals := datastar.read_signals[SearchSignals](&req)!
+```
+
+For a mutation, set the header the client sets, and put the payload in the body:
+
+```v
+mut req := http.Request{
+	method: .post
+	data:   '{"q":"Live"}'
+}
+req.header.add_custom('Datastar-Request', 'true')
+req.header.set(.content_type, 'application/json')
+```
+
 ## Tests and examples
 
 ```sh

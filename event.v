@@ -57,6 +57,8 @@ pub fn patch_elements_data(elements string, options PatchElementsOptions) []stri
 	return data_lines
 }
 
+// patch_signals_data builds the data lines of a signals patch. It does not
+// validate `signals`: use `patch_signals` unless you need the raw builder.
 pub fn patch_signals_data(signals string, options PatchSignalsOptions) []string {
 	mut data_lines := []string{}
 	if options.only_if_missing {
@@ -81,9 +83,23 @@ pub fn patch_elements(elements string, options PatchElementsOptions) !Event {
 	)
 }
 
+// patch_signals merges a JSON object into the client's signals store.
+//
+// The payload is validated. The client applies a patch with `for (let k in
+// patch)`, so invalid JSON is a silent no-op and an array writes numeric keys
+// into the signals store; both are rejected here instead of failing in the
+// browser. Use `event(.patch_signals, patch_signals_data(...))` for raw control.
 pub fn patch_signals(signals string, options PatchSignalsOptions) !Event {
 	if signals == '' {
 		return error('patch_signals: signals is required')
+	}
+	// Fail fast: the client silently ignores a payload it cannot parse, which is
+	// far harder to debug than an error where the event is built.
+	decoded := json2.decode[json2.Any](signals) or {
+		return error('patch_signals: signals is not valid JSON: ${err.msg()}')
+	}
+	if decoded !is map[string]json2.Any {
+		return error('patch_signals: signals must be a JSON object')
 	}
 	return event(.patch_signals, patch_signals_data(signals, options),
 		event_id:       options.event_id
@@ -91,6 +107,8 @@ pub fn patch_signals(signals string, options PatchSignalsOptions) !Event {
 	)
 }
 
+// patch_signals_value encodes `signals` and sends it as a signals patch. The
+// value must encode to a JSON object; see `patch_signals`.
 pub fn patch_signals_value[T](signals T, options PatchSignalsOptions) !Event {
 	return patch_signals(json2.encode(signals), options)
 }

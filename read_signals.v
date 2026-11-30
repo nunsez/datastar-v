@@ -40,10 +40,6 @@ pub fn (err SignalsError) msg() string {
 	}
 }
 
-pub fn is_datastar_request(req &http.Request) bool {
-	return req.header.contains_custom(datastar_request_header)
-}
-
 // read_signals decodes the signals of a Datastar request. `GET` and `DELETE`
 // read the `datastar` query parameter, every other method reads a JSON body.
 //
