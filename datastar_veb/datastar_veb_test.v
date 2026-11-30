@@ -33,7 +33,7 @@ fn test_read_signals_from_context() ! {
 fn test_send_event() ! {
 	mut ctx := veb.Context{}
 	event := datastar.patch_signals('{"count":1}', only_if_missing: true)!
-	send_event(mut ctx, event)!
+	send_event(mut ctx, event)
 	assert ctx.res.body == 'event: datastar-patch-signals\ndata: onlyIfMissing true\ndata: signals {"count":1}\n\n'
 	assert ctx.res.header.get(.content_type)? == 'text/event-stream'
 	assert ctx.res.header.get(.cache_control)? == 'no-cache'
@@ -43,14 +43,14 @@ fn test_send_event() ! {
 fn test_send_raw_event() ! {
 	mut ctx := veb.Context{}
 	frame := 'event: datastar-patch-signals\ndata: signals {"count":1}\n\n'
-	send_event(mut ctx, datastar.raw_event(frame))!
+	send_event(mut ctx, datastar.raw_event(frame))
 	assert ctx.res.body == frame
 }
 
 fn test_send_event_with_execute_script() ! {
 	mut ctx := veb.Context{}
 	event := datastar.execute_script('console.log("hi")')!
-	send_event(mut ctx, event)!
+	send_event(mut ctx, event)
 	assert ctx.res.body.contains('<script data-effect="el.remove()">console.log("hi")</script>')
 	assert ctx.res.header.get(.content_type)? == 'text/event-stream'
 }

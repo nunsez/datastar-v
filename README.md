@@ -93,7 +93,7 @@ write it. This keeps construction separate from delivery:
 e := datastar.prefetch(['/page-a', '/page-b'])!
 sse.write(e)!
 
-datastar_veb.send_event(mut ctx, datastar.dispatch_custom_event('greeting', {'name': 'Alice'})!)!
+datastar_veb.send_event(mut ctx, datastar.dispatch_custom_event('greeting', {'name': 'Alice'})!)
 ```
 
 `Event.text()` returns the raw SSE frame if you need it. `ExecuteScriptOptions`
@@ -150,8 +150,12 @@ connection as the stream's `Closer`, so `sse.close()` flushes the last frame and
 closes the TCP connection. Always call `close()` — a stream that is never closed
 leaks its file descriptor.
 
-If `start_sse` fails, log the error and return `veb.no_result()`: veb may
-already own the connection.
+If `start_sse` fails, log the error and return `veb.no_result()`. The failure
+means the request has no direct TCP connection (the HTTPS backend,
+`veb.render_request` in tests, or a backend without a client fd). veb has already
+handed the response over at that point and `takeover_mode` cannot be reset from
+outside veb, so no error response can be sent — the error is for the log, not for
+the client.
 
 ### One-shot responses
 
@@ -160,18 +164,24 @@ construct it in core and pass the `Event` to `send_event`:
 
 ```v
 e := datastar.patch_signals('{"count":1}')!
-return datastar_veb.send_event(mut ctx, e)!
+return datastar_veb.send_event(mut ctx, e)
 ```
 
-`send_event` only sets the SSE headers and writes `Event.text()`. It accepts
-any core event — the result of `patch_elements`, `execute_script`, `event`,
-and so on — so no adapter-side mirror of the core constructors is needed.
+`send_event` sets the SSE headers and hands `Event.text()` to veb, which writes
+the body after the handler returns. It accepts any core event — the result of
+`patch_elements`, `execute_script`, `event`, and so on — so no adapter-side mirror
+of the core constructors is needed.
+
+It returns `veb.Result` without an error on purpose: the body is written by veb
+later, so a write failure cannot be observed here and cannot become a second
+response — once a response is prepared, veb refuses another one. Call it without
+an `or` block and make it the handler's only response.
 
 For an already formatted SSE frame, wrap it with `raw_event`:
 
 ```v
 e := datastar.raw_event('event: datastar-patch-signals\ndata: signals {"count":1}\n\n')
-return datastar_veb.send_event(mut ctx, e)!
+return datastar_veb.send_event(mut ctx, e)
 ```
 
 ## Low-level events
