@@ -3,6 +3,8 @@ module datastar
 import encoding.html
 import strings
 
+// ExecuteScriptOptions configures the injected `<script>`: its attributes, the
+// frame `id` and `retry`, and whether the tag removes itself after running.
 @[params]
 pub struct ExecuteScriptOptions {
 pub:
@@ -60,6 +62,8 @@ fn build_script_tag(script string, options ExecuteScriptOptions) !string {
 	return tag.str()
 }
 
+// execute_script patches a `<script>` that runs `script` in the page. Interpolate
+// values with `script_safe`.
 pub fn execute_script(script string, options ExecuteScriptOptions) !Event {
 	if script == '' {
 		return error('execute_script: script is required')
@@ -82,6 +86,7 @@ struct SpeculationRules {
 	prefetch []PrefetchRule
 }
 
+// prefetch asks the browser to prefetch `urls`, using a speculation rules script.
 pub fn prefetch(urls []string, options ExecuteScriptOptions) !Event {
 	if urls.len == 0 {
 		return error('prefetch: at least one URL is required')
@@ -100,6 +105,8 @@ pub fn prefetch(urls []string, options ExecuteScriptOptions) !Event {
 	)
 }
 
+// DispatchCustomEventOptions configures `dispatch_custom_event`: the target
+// selector and the `CustomEvent` flags.
 @[params]
 pub struct DispatchCustomEventOptions {
 pub:
@@ -111,6 +118,8 @@ pub:
 	composed       bool   = true
 }
 
+// dispatch_custom_event fires a `CustomEvent` named `event_name` with `detail`
+// in the page. `detail` is encoded with `script_safe`.
 pub fn dispatch_custom_event[T](event_name string, detail T, options DispatchCustomEventOptions) !Event {
 	if event_name == '' {
 		return error('dispatch_custom_event: event name is required')

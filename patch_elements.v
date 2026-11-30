@@ -1,5 +1,7 @@
 module datastar
 
+// PatchElementsOptions configures an elements patch: the target selector, the
+// patch mode and namespace, and the optional view transition.
 @[params]
 pub struct PatchElementsOptions {
 pub:
@@ -12,6 +14,7 @@ pub:
 	view_transition_selector string
 }
 
+// RemoveElementsOptions carries the frame fields of `remove_elements`.
 @[params]
 pub struct RemoveElementsOptions {
 pub:

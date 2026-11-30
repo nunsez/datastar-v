@@ -27,7 +27,7 @@ import datastar
 
 mut sse := datastar.new_sse(mut writer)!
 
-sse.write(datastar.patch_elements('<div id="counter">1</div>', selector: '#counter', mode: .outer)!)!
+sse.write(datastar.patch_elements('<div id="counter">1</div>', selector: '#counter')!)!
 sse.write(datastar.patch_signals('{"count":1}')!)!
 sse.write(datastar.patch_signals_value({'count': 1})!)!
 
@@ -336,6 +336,22 @@ For an already formatted SSE frame, wrap it with `raw_event`:
 
 ```v
 e := datastar.raw_event('event: datastar-patch-signals\ndata: signals {"count":1}\n\n')
+return datastar_veb.send_event(mut ctx, e)
+```
+
+### Errors
+
+A `500` is the wrong answer to a Datastar request: the client retries it and
+leaves the DOM untouched, so the user sees a stale page and no message. Patch a
+message into a placeholder element instead (`encoding.html.escape` keeps the
+text out of the markup):
+
+```v
+// the page needs <div id="search-error"></div>
+msg := 'could not load characters'
+e := datastar.patch_elements('<div id="search-error" role="alert">${html.escape(msg)}</div>',
+	selector: '#search-error'
+)!
 return datastar_veb.send_event(mut ctx, e)
 ```
 

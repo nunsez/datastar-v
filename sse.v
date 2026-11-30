@@ -4,6 +4,8 @@ import io
 import strings
 import sync
 
+// ServerSentEventGenerator writes frames to a stream. Every operation takes the
+// same lock, so the stream can be written from several tasks.
 pub struct ServerSentEventGenerator {
 mut:
 	writer  io.Writer
@@ -13,6 +15,8 @@ mut:
 	closed  bool
 }
 
+// new_sse writes the SSE headers unless `write_headers` is false, flushes, and
+// returns a generator over `writer`.
 pub fn new_sse(mut writer io.Writer, options SSEOptions) !&ServerSentEventGenerator {
 	if options.write_headers {
 		write_sse_headers(mut writer, options.headers)!
@@ -81,6 +85,8 @@ pub fn (mut sse ServerSentEventGenerator) write(event Event) ! {
 	}
 }
 
+// send_keepalive writes an SSE comment, which keeps an idle stream from being
+// closed by proxies and clients.
 pub fn (mut sse ServerSentEventGenerator) send_keepalive() ! {
 	sse.mu.lock()
 	defer {
@@ -125,6 +131,8 @@ pub fn (mut sse ServerSentEventGenerator) close() ! {
 	}
 }
 
+// is_closed reports whether the stream is closed, including after a failed write.
+// A timer loop should stop when it returns true.
 pub fn (mut sse ServerSentEventGenerator) is_closed() bool {
 	sse.mu.lock()
 	defer {

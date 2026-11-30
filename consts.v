@@ -1,10 +1,13 @@
 module datastar
 
+// EventType is the `event:` name of a frame: the two events the Datastar client
+// handles.
 pub enum EventType {
 	patch_elements
 	patch_signals
 }
 
+// as_str returns the wire name, for example `datastar-patch-signals`.
 pub fn (event_type EventType) as_str() string {
 	return match event_type {
 		.patch_elements { 'datastar-patch-elements' }
@@ -36,6 +39,9 @@ pub const sse_headers = {
 	'X-Accel-Buffering': 'no'
 }
 
+// ElementPatchMode is the `mode` of an elements patch. `.outer` (the default)
+// replaces the target's markup, `.remove` deletes the target; the rest place the
+// content relative to it.
 pub enum ElementPatchMode {
 	outer
 	inner
@@ -47,6 +53,8 @@ pub enum ElementPatchMode {
 	after
 }
 
+// Namespace is the DOM namespace of the patched elements, for SVG or MathML
+// targets.
 pub enum Namespace {
 	html
 	svg

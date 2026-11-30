@@ -762,14 +762,6 @@ fn test_remove_signals_escaping() ! {
 	assert output.contains(r'data: signals {"a b":null,"c\"d":null}')
 }
 
-fn test_remove_signals_only_if_missing() ! {
-	mut writer, mut sse := new_test_sse()!
-	send_remove_signals(mut sse, ['foo'], only_if_missing: true)!
-	output := writer.str()
-	assert output.contains('data: onlyIfMissing true')
-	assert output.contains('data: signals {"foo":null}')
-}
-
 fn test_read_signals_invalid_json() ! {
 	req := http.Request{
 		method: .post

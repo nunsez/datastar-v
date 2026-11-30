@@ -42,6 +42,8 @@ pub fn start_sse(mut ctx veb.Context) !&datastar.ServerSentEventGenerator {
 	}
 }
 
+// read_signals decodes the signals of a Datastar request; see
+// `datastar.read_signals`.
 pub fn read_signals[T](ctx &veb.Context) !T {
 	return datastar.read_signals[T](&ctx.req)
 }

@@ -3,11 +3,14 @@ module datastar
 import json2
 import strings
 
+// Event is one formatted SSE frame. The constructors in this module build it;
+// `raw_event` is the only escape hatch.
 @[noinit]
 pub struct Event {
 	frame string
 }
 
+// text returns the frame as it is written to the stream.
 pub fn (event Event) text() string {
 	return event.frame
 }
@@ -40,6 +43,8 @@ pub fn event(event_type EventType, data_lines []string, options SSEEventOptions)
 	return Event{ frame: sb.str() }
 }
 
+// raw_event wraps a hand-built frame. Nothing is validated: the caller owns the
+// framing.
 pub fn raw_event(frame string) Event {
 	return Event{ frame: frame }
 }
@@ -85,6 +90,9 @@ pub fn patch_signals_data(signals string, options PatchSignalsOptions) []string 
 	return data_lines
 }
 
+// patch_elements patches `elements` into the page. Without a `selector` the
+// client finds each target by the top-level element's `id`, and only `.outer` and
+// `.replace` accept that.
 pub fn patch_elements(elements string, options PatchElementsOptions) !Event {
 	if elements == '' && options.selector == '' {
 		return error('patch_elements: elements or selector is required')
@@ -134,6 +142,7 @@ pub fn patch_signals_value[T](signals T, options PatchSignalsOptions) !Event {
 	return patch_signals(json2.encode(signals), options)
 }
 
+// remove_elements deletes the elements matching `selector`.
 pub fn remove_elements(selector string, options RemoveElementsOptions) !Event {
 	if selector == '' {
 		return error('remove_elements: selector is required')
@@ -146,6 +155,7 @@ pub fn remove_elements(selector string, options RemoveElementsOptions) !Event {
 	)
 }
 
+// remove_signals deletes signals by patching them to null.
 pub fn remove_signals(keys []string, options RemoveSignalsOptions) !Event {
 	if keys.len == 0 {
 		return error('remove_signals: at least one key is required')
@@ -155,12 +165,12 @@ pub fn remove_signals(keys []string, options RemoveSignalsOptions) !Event {
 		parts << '${json2.encode(key)}:null'
 	}
 	return patch_signals('{${parts.join(',')}}',
-		event_id:        options.event_id
-		retry_duration:  options.retry_duration
-		only_if_missing: options.only_if_missing
+		event_id:       options.event_id
+		retry_duration: options.retry_duration
 	)
 }
 
+// remove_signal deletes one signal.
 pub fn remove_signal(key string, options RemoveSignalsOptions) !Event {
 	return remove_signals([key], options)
 }

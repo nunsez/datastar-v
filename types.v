@@ -4,6 +4,9 @@ import json2
 
 pub type Jsonifiable = json2.Any
 
+// Flusher flushes the transport after every frame. Pass one through
+// `SSEOptions.flusher` when the writer buffers, otherwise frames can sit in the
+// buffer instead of reaching the client.
 pub interface Flusher {
 mut:
 	flush() !
@@ -19,6 +22,8 @@ mut:
 	close() !
 }
 
+// SSEOptions configures `new_sse`: whether to write the HTTP headers, extra or
+// overriding headers, and the optional flusher and closer.
 @[params]
 pub struct SSEOptions {
 pub:
@@ -28,6 +33,8 @@ pub:
 	closer        ?Closer
 }
 
+// SSEEventOptions are the frame-level fields every event shares: the `id:` and
+// the `retry:` duration.
 @[params]
 pub struct SSEEventOptions {
 pub:

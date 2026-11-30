@@ -33,6 +33,7 @@ pub:
 	detail string
 }
 
+// msg returns the human-readable message; `kind` is the machine-readable part.
 pub fn (err SignalsError) msg() string {
 	return match err.kind {
 		.missing { 'failed to parse Datastar signals: empty input' }
