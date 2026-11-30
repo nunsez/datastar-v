@@ -1104,3 +1104,98 @@ fn test_sse_close_after_write_failure_does_not_reclose() ! {
 	sse.close()!
 	assert writer.close_count == 1
 }
+
+fn signals_error_kind[T](req &http.Request) ?SignalsErrorKind {
+	read_signals[T](req) or {
+		if err is SignalsError {
+			return err.kind
+		}
+		return none
+	}
+	return none
+}
+
+fn test_read_signals_missing_is_a_signals_error() {
+	req := http.Request{
+		method: .get
+		url:    '/plain'
+	}
+	assert signals_error_kind[TestSignals](&req)? == .missing
+	// The message stays the same, so existing handlers keep working.
+	read_signals[TestSignals](&req) or {
+		assert err is SignalsError
+		assert err.msg() == 'failed to parse Datastar signals: empty input'
+	}
+}
+
+fn test_read_signals_malformed_json() {
+	req := http.Request{
+		method: .post
+		data:   '{"foo":'
+	}
+	assert signals_error_kind[TestSignals](&req)? == .malformed
+	read_signals[TestSignals](&req) or {
+		assert err is SignalsError
+		assert err.msg().contains('failed to parse Datastar signals')
+	}
+}
+
+fn test_read_signals_wrong_shape_is_malformed() {
+	req := http.Request{
+		method: .post
+		data:   '{"n":"not a number"}'
+	}
+	assert signals_error_kind[TestSignals](&req)? == .malformed
+}
+
+fn test_read_signals_rejects_non_json_content_type() {
+	mut req := http.Request{
+		method: .post
+		data:   'foo=bar'
+	}
+	req.header.set(.content_type, 'application/x-www-form-urlencoded')
+	read_signals[TestSignals](&req) or {
+		assert err is SignalsError
+		assert err.kind == .malformed
+		assert err.msg().contains('JSON only')
+		assert err.msg().contains('application/x-www-form-urlencoded')
+		return
+	}
+	assert false
+}
+
+fn test_read_signals_accepts_json_content_type_variants() {
+	for content_type in ['application/json', 'application/json; charset=utf-8',
+		'application/vnd.datastar+json'] {
+		mut req := http.Request{
+			method: .post
+			data:   '{"foo":"ok"}'
+		}
+		req.header.set(.content_type, content_type)
+		signals := read_signals[TestSignals](&req)!
+		assert signals.foo == 'ok', content_type
+	}
+}
+
+fn test_read_signals_default_in_or_block() {
+	// The documented pattern for handlers where "no signals" is a normal state:
+	// it covers both a request without signals and a malformed payload.
+	fallback := TestSignals{
+		foo: 'fallback'
+	}
+	missing := http.Request{
+		method: .get
+		url:    '/plain'
+	}
+	assert (read_signals[TestSignals](&missing) or { fallback }).foo == 'fallback'
+	malformed := http.Request{
+		method: .post
+		data:   '{"foo":'
+	}
+	assert (read_signals[TestSignals](&malformed) or { fallback }).foo == 'fallback'
+	found := http.Request{
+		method: .post
+		data:   '{"foo":"bar"}'
+	}
+	assert (read_signals[TestSignals](&found) or { fallback }).foo == 'bar'
+}

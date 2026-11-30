@@ -125,16 +125,52 @@ With veb:
 signals := datastar_veb.read_signals[Signals](&ctx)!
 ```
 
-Missing or empty signals are a parse error, and so is a malformed payload: the
-two cases are not distinguishable by the current API, so a handler that treats
-"no signals" as normal writes `or { Signals{} }` and also swallows client bugs.
+The error is a `SignalsError`, so "the client sent nothing" stays separate from
+"the client sent garbage":
+
+```v
+pub enum SignalsErrorKind {
+	missing   // no signals at all: a normal state
+	malformed // not JSON, not a JSON request, or JSON that does not fit T
+}
+
+pub struct SignalsError {
+	Error // for IError.code(); classify with kind
+pub:
+	kind   SignalsErrorKind
+	detail string
+}
+```
+
+When "no signals" is normal, answer with a default in the `or` block:
+
+```v
+signals := datastar.read_signals[SearchSignals](req) or { SearchSignals{} }
+```
+
+That swallows malformed payloads too, which is visible at the call site. Where a
+bad payload should be rejected, inspect the kind instead:
+
+```v
+signals := datastar.read_signals[SearchSignals](&req) or {
+	if err is datastar.SignalsError && err.kind == .malformed {
+		return ctx.bad_request('malformed Datastar signals')
+	}
+	SearchSignals{}
+}
+```
+
+The veb adapter wraps `read_signals` for `veb.Context` and returns the same
+`datastar.SignalsError`.
 
 ### Signals are JSON only
 
 Datastar's `contentType: 'form'` does **not** send signals. The client sends the
 form's fields (`application/x-www-form-urlencoded` or `multipart/form-data`), and
 for `GET`/`DELETE` it appends them to the query string without a `datastar` key.
-`read_signals` therefore has nothing to decode in form mode:
+`read_signals` therefore has nothing to decode in form mode — a request whose
+`Content-Type` is not JSON fails with `.malformed` and a message that says so,
+instead of a `json2` parse error:
 
 ```html
 <!-- no signals reach read_signals here -->

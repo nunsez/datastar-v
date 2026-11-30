@@ -96,3 +96,14 @@ fn test_start_sse_close_releases_the_tcp_connection() ! {
 	assert total > 0
 	assert released, 'close() must close the TCP connection, not only stop the stream'
 }
+
+fn test_read_signals_default_in_or_block_from_context() {
+	ctx := veb.Context{
+		req: http.Request{
+			method: .get
+			url:    '/plain'
+		}
+	}
+	signals := read_signals[TestSignals](&ctx) or { TestSignals{ name: 'fallback' } }
+	assert signals.name == 'fallback'
+}
