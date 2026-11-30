@@ -62,7 +62,7 @@ fn send_execute_script(mut sse ServerSentEventGenerator, script string, options 
 }
 
 fn send_raw(mut sse ServerSentEventGenerator, event_type EventType, data_lines []string, options SSEEventOptions) ! {
-	e := event(event_type, data_lines, options)
+	e := event(event_type, data_lines, options)!
 	sse.write(e)!
 }
 
@@ -94,17 +94,17 @@ fn test_sse_default_retry_is_omitted() ! {
 	assert !output.contains('retry:')
 }
 
-fn test_event() {
+fn test_event() ! {
 	e := event(.patch_signals, ['signals {"count":1}'],
 		event_id:       'event-1'
 		retry_duration: 2500
-	)
+	)!
 	assert e.text() == 'event: datastar-patch-signals\nid: event-1\nretry: 2500\ndata: signals {"count":1}\n\n'
 }
 
-fn test_event_uses_event_type() {
-	assert event(.patch_elements, []).text() == 'event: datastar-patch-elements\n\n'
-	assert event(.patch_signals, []).text() == 'event: datastar-patch-signals\n\n'
+fn test_event_uses_event_type() ! {
+	assert event(.patch_elements, [])!.text() == 'event: datastar-patch-elements\n\n'
+	assert event(.patch_signals, [])!.text() == 'event: datastar-patch-signals\n\n'
 }
 
 fn test_patch_elements_data() {
@@ -1256,4 +1256,70 @@ fn test_patch_signals_data_stays_low_level() {
 	// `patch_signals_data` is the raw builder and does not validate: callers that
 	// need full control build the event themselves.
 	assert patch_signals_data('not json') == ['signals not json']
+}
+
+fn test_event_rejects_a_newline_in_event_id() {
+	for value in ['a\nb', 'a\rb', 'a\r\nb'] {
+		event(.patch_signals, ['signals {}'], event_id: value) or {
+			assert err.msg().contains('event_id must not contain a newline')
+			continue
+		}
+		assert false, value
+	}
+}
+
+fn test_patch_elements_rejects_a_newline_in_its_fields() {
+	patch_elements('<div/>', selector: '#a\nb') or {
+		assert err.msg().contains('selector must not contain a newline')
+		return
+	}
+	assert false
+	patch_elements('<div/>',
+		selector:                 '#a'
+		use_view_transition:      true
+		view_transition_selector: '#a\rb'
+	) or {
+		assert err.msg().contains('view_transition_selector must not contain a newline')
+		return
+	}
+	assert false
+}
+
+fn test_execute_script_escapes_attribute_values() ! {
+	e := execute_script('console.log(1)',
+		attributes: {
+			'nonce': 'a"b&c<d>e'
+		}
+	)!
+	assert e.text().contains('nonce="a&#34;b&amp;c&lt;d&gt;e"')
+}
+
+fn test_execute_script_rejects_an_invalid_attribute_name() {
+	execute_script('console.log(1)',
+		attributes: {
+			'a" onerror="alert(1)': 'x'
+		}
+	) or {
+		assert err.msg().contains('invalid attribute name')
+		return
+	}
+	assert false
+}
+
+fn test_execute_script_keeps_raw_attributes_verbatim() ! {
+	e := execute_script('console.log(1)', raw_attributes: ['data-raw="a&b"'])!
+	assert e.text().contains('data-raw="a&b"')
+}
+
+fn test_execute_script_accepts_alpine_style_attribute_names() ! {
+	e := execute_script('console.log(1)',
+		attributes: {
+			'@click':     'go()'
+			':class':     'active'
+			'x-on:click': 'go()'
+		}
+	)!
+	assert e.text().contains('@click="go()"')
+	assert e.text().contains(':class="active"')
+	assert e.text().contains('x-on:click="go()"')
 }

@@ -1,5 +1,6 @@
 module datastar
 
+import encoding.html
 import strings
 
 @[params]
@@ -12,14 +13,36 @@ pub:
 	raw_attributes []string
 }
 
-fn build_script_tag(script string, options ExecuteScriptOptions) string {
+// is_valid_attribute_name reports whether `name` can be written into a tag
+// unescaped. The HTML spec forbids space, quotes, `<`, `>`, `/`, `=` and control
+// characters in attribute names; `@click`, `:class` and `x-on:click` stay legal,
+// so Alpine/Vue style attributes keep working.
+fn is_valid_attribute_name(name string) bool {
+	if name == '' {
+		return false
+	}
+	for c in name {
+		if c <= 0x20 || c >= 0x7f || c in [`"`, `'`, `<`, `>`, `/`, `=`] {
+			return false
+		}
+	}
+	return true
+}
+
+// build_script_tag builds the injected `<script>` element. Values from
+// `options.attributes` are escaped and their names validated; `raw_attributes`
+// are inserted verbatim and stay the caller's responsibility.
+fn build_script_tag(script string, options ExecuteScriptOptions) !string {
 	mut attrs := []string{cap: options.attributes.len + options.raw_attributes.len + 1}
 	attrs << options.raw_attributes
 	for key, value in options.attributes {
+		if !is_valid_attribute_name(key) {
+			return error('execute_script: invalid attribute name `${key}`')
+		}
 		if value == '' {
 			attrs << key
 		} else {
-			attrs << '${key}="${value}"'
+			attrs << '${key}="${html.escape(value)}"'
 		}
 	}
 	if options.auto_remove {
@@ -41,7 +64,7 @@ pub fn execute_script(script string, options ExecuteScriptOptions) !Event {
 	if script == '' {
 		return error('execute_script: script is required')
 	}
-	tag := build_script_tag(script, options)
+	tag := build_script_tag(script, options)!
 	return patch_elements(tag,
 		selector:       'body'
 		mode:           .append

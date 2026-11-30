@@ -101,6 +101,12 @@ supports `event_id`, `retry_duration`, `auto_remove`, `attributes` and
 `raw_attributes`. By default the injected `<script>` removes itself via
 `data-effect="el.remove()"`.
 
+`attributes` is the safe map: values are HTML-escaped and names are validated, so
+`{'nonce': nonce_from_request}` cannot break out of the tag. An empty value
+becomes a valueless attribute (`{'defer': ''}` → `defer`). `raw_attributes` takes
+ready-made strings and is inserted verbatim: use it for an attribute you have
+already formatted, or for a name the check rejects.
+
 ## Reading signals
 
 `read_signals` returns a decoded value. Where the client puts the signals depends
@@ -263,6 +269,49 @@ handed the response over at that point and `takeover_mode` cannot be reset from
 outside veb, so no error response can be sent — the error is for the log, not for
 the client.
 
+### Streaming lifecycle
+
+`takeover_conn()` is a one-way door: veb will not write a response for the
+request, and veb is single-threaded, so a handler that keeps writing blocks every
+other request. Hand the stream to a task and return:
+
+```v
+@['/stream'; get]
+pub fn (app &App) stream(mut ctx Context) veb.Result {
+	mut sse := datastar_veb.start_sse(mut ctx.Context)!
+	spawn stream_ticks(mut sse)
+	return veb.no_result()
+}
+
+fn stream_ticks(mut sse datastar.ServerSentEventGenerator) {
+	defer {
+		sse.close() or {}
+	}
+	for tick in 1 .. 4 {
+		event := datastar.patch_signals_value({'tick': tick}) or { return }
+		sse.write(event) or { return }
+		time.sleep(250 * time.millisecond)
+	}
+}
+```
+
+`start_sse` takes the connection over before it returns, so the task can start
+writing at once. The task owns the stream and must `close()` it — a stream that is
+never closed leaks its file descriptor, and the client never sees the end of the
+response.
+
+Two caveats that only show up in production:
+
+- **Pooled resources.** A stream lives as long as the client stays connected. A
+  handler that leases a database connection per request (a pool, a transaction)
+  holds it for that whole time, and enough open streams will exhaust the pool.
+  Finish the database work, release the connection, then start streaming — or
+  keep streaming handlers off the pooled path entirely.
+- **Proxies.** The headers include `X-Accel-Buffering: no`, which disables
+  buffering in nginx. Other proxies buffer by default and deliver events in
+  bursts once a buffer fills; disable buffering for the route (or keep the stream
+  short) before relying on it behind them.
+
 ### One-shot responses
 
 For a handler that returns a single event without taking over the connection,
@@ -307,7 +356,7 @@ Events are values and can be created without a live stream:
 e := datastar.patch_signals('{"count":1}')!
 
 data_lines := datastar.patch_signals_data('{"count":1}')
-custom := datastar.event(.patch_signals, data_lines)
+custom := datastar.event(.patch_signals, data_lines)!
 assert e.text() == custom.text()
 ```
 
@@ -320,6 +369,12 @@ still exposes the frame for the one-shot adapter. The default retry duration is
 JSON **object**. The client applies a patch with `for (let k in patch)`, so
 invalid JSON is a silent no-op and an array writes numeric keys into the signals
 store. `patch_signals_data` is the raw builder and does not validate.
+
+A frame is a list of single-line fields, so `event_id`, `selector` and
+`view_transition_selector` are rejected when they contain a CR or LF: a newline
+in `event_id` would inject arbitrary fields into the frame, and a newline in
+`selector` would be silently truncated by the client. `elements` and `signals`
+may span lines — each line becomes its own `data:` field.
 
 ## Testing
 

@@ -2,6 +2,7 @@ module main
 
 import datastar
 import datastar.datastar_veb
+import time
 import veb
 
 pub struct App {
@@ -106,6 +107,31 @@ pub fn (app &App) greet(mut ctx Context) veb.Result {
 		return veb.no_result()
 	}
 	return veb.no_result()
+}
+
+// stream keeps the connection open and writes from another task: the handler
+// returns at once, so it must not hold a pooled resource (see the README).
+@['/stream'; get]
+pub fn (app &App) stream(mut ctx Context) veb.Result {
+	mut sse := datastar_veb.start_sse(mut ctx.Context) or {
+		eprintln('failed to start SSE: ${err}')
+		return veb.no_result()
+	}
+	spawn stream_ticks(mut sse)
+	return veb.no_result()
+}
+
+fn stream_ticks(mut sse datastar.ServerSentEventGenerator) {
+	defer {
+		sse.close() or {}
+	}
+	for tick in 1 .. 4 {
+		event := datastar.patch_signals_value({
+			'tick': tick
+		}) or { return }
+		sse.write(event) or { return }
+		time.sleep(250 * time.millisecond)
+	}
 }
 
 struct GreetingSignals {

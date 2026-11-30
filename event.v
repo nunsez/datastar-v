@@ -12,7 +12,19 @@ pub fn (event Event) text() string {
 	return event.frame
 }
 
-pub fn event(event_type EventType, data_lines []string, options SSEEventOptions) Event {
+// has_sse_break reports whether a value would end its SSE field early: every
+// field is one line, so a CR or LF turns the rest of the value into new fields.
+fn has_sse_break(value string) bool {
+	return value.contains('\n') || value.contains('\r')
+}
+
+// event builds one SSE frame. The frame is a series of single-line fields, so a
+// value that carries a newline (an `event_id` here, a `selector` in
+// `patch_elements`) is rejected instead of silently injecting fields.
+pub fn event(event_type EventType, data_lines []string, options SSEEventOptions) !Event {
+	if has_sse_break(options.event_id) {
+		return error('event: event_id must not contain a newline')
+	}
 	mut sb := strings.new_builder(256)
 	sb.write_string('event: ${event_type.as_str()}\n')
 	if options.event_id != '' {
@@ -32,6 +44,9 @@ pub fn raw_event(frame string) Event {
 	return Event{ frame: frame }
 }
 
+// patch_elements_data builds the data lines of an elements patch. It does not
+// validate `options.selector`: use `patch_elements` unless you need the raw
+// builder.
 pub fn patch_elements_data(elements string, options PatchElementsOptions) []string {
 	mut data_lines := []string{}
 	if options.selector != '' {
@@ -76,6 +91,12 @@ pub fn patch_elements(elements string, options PatchElementsOptions) !Event {
 	}
 	if elements == '' && options.mode != .remove {
 		return error('patch_elements: elements must not be empty unless mode is remove')
+	}
+	if has_sse_break(options.selector) {
+		return error('patch_elements: selector must not contain a newline')
+	}
+	if has_sse_break(options.view_transition_selector) {
+		return error('patch_elements: view_transition_selector must not contain a newline')
 	}
 	return event(.patch_elements, patch_elements_data(elements, options),
 		event_id:       options.event_id
