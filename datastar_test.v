@@ -472,6 +472,49 @@ fn test_read_signals_empty() ! {
 	assert false
 }
 
+fn test_decode_signals_valid() ! {
+	signals := decode_signals[TestSignals]('{"foo":"decoded","n":4}')!
+	assert signals.foo == 'decoded'
+	assert signals.n == 4
+}
+
+fn test_decode_signals_missing() {
+	decode_signals[TestSignals]('') or {
+		assert err is SignalsError
+		assert err.kind == .missing
+		return
+	}
+	assert false
+}
+
+fn test_decode_signals_malformed_json() {
+	decode_signals[TestSignals]('{not json') or {
+		assert err is SignalsError
+		assert err.kind == .malformed
+		return
+	}
+	assert false
+}
+
+fn test_decode_signals_wrong_shape() {
+	// Valid JSON that does not fit T is malformed, not missing.
+	decode_signals[TestSignals]('[]') or {
+		assert err is SignalsError
+		assert err.kind == .malformed
+		return
+	}
+	assert false
+}
+
+fn test_is_json_content_type() {
+	assert is_json_content_type('')
+	assert is_json_content_type('application/json')
+	assert is_json_content_type('application/json; charset=utf-8')
+	assert is_json_content_type('application/vnd.api+json')
+	assert !is_json_content_type('application/x-www-form-urlencoded')
+	assert !is_json_content_type('multipart/form-data; boundary=x')
+}
+
 struct FailingWriter {}
 
 fn (mut w FailingWriter) write(_ []u8) !int {

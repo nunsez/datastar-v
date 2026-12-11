@@ -4,7 +4,7 @@ import json2
 import net.http
 import net.urllib
 
-// SignalsErrorKind classifies why `read_signals` failed.
+// SignalsErrorKind classifies why `read_signals` or `decode_signals` failed.
 pub enum SignalsErrorKind {
 	// The request carries no signals at all. This is a normal state: a client
 	// sends no signals when nothing is bound.
@@ -74,6 +74,25 @@ pub fn read_signals[T](req &http.Request) !T {
 		}
 		json_string = req.data
 	}
+	return decode_signals[T](json_string)
+}
+
+// decode_signals decodes a signals JSON string. It is the framework-neutral half
+// of `read_signals`: a framework that is not `net.http` extracts the query value
+// or the body itself and calls this, so it still gets a `SignalsError` instead of
+// a raw `json2` error.
+//
+// An empty string is `.missing`; anything that does not decode into `T` is
+// `.malformed`. A framework that reads a JSON body validates its Content-Type
+// with `is_json_content_type` first, as `read_signals` does.
+//
+//	signals := datastar.decode_signals[SearchSignals](c.req.query('datastar')) or {
+//		if err is datastar.SignalsError && err.kind == .malformed {
+//			return c.bad_request('malformed Datastar signals')
+//		}
+//		SearchSignals{}
+//	}
+pub fn decode_signals[T](json_string string) !T {
 	if json_string == '' {
 		return SignalsError{
 			kind: .missing
@@ -89,8 +108,10 @@ pub fn read_signals[T](req &http.Request) !T {
 
 // is_json_content_type reports whether a Content-Type can carry signals. An
 // empty header is accepted: the request may come from a test or a client that
-// does not set it, and the body still has to be JSON.
-fn is_json_content_type(content_type string) bool {
+// does not set it, and the body still has to be JSON. It is public so a
+// framework that is not `net.http` can apply the same check before
+// `decode_signals`.
+pub fn is_json_content_type(content_type string) bool {
 	ct := content_type.all_before(';').trim_space().to_lower()
 	return ct == '' || ct == 'application/json' || ct.ends_with('+json')
 }

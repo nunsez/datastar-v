@@ -173,6 +173,30 @@ signals := datastar.read_signals[SearchSignals](&req) or {
 The veb adapter wraps `read_signals` for `veb.Context` and returns the same
 `datastar.SignalsError`.
 
+### Other frameworks
+
+`read_signals` takes a `net.http.Request`, so a framework with its own request
+type cannot use it. Extract the payload yourself and call `decode_signals`: it is
+the framework-neutral half and returns the same `SignalsError`.
+
+```v
+// GET/DELETE: the framework has already decoded the query value.
+// POST and others: the JSON body.
+json_string := c.req.query(datastar.datastar_query_key) // or c.req.body_str() or { '' }
+if !datastar.is_json_content_type(c.req.header('Content-Type')) {
+	return c.bad_request('signals are JSON only')
+}
+signals := datastar.decode_signals[SearchSignals](json_string) or {
+	if err is datastar.SignalsError && err.kind == .malformed {
+		return c.bad_request('malformed Datastar signals')
+	}
+	SearchSignals{}
+}
+```
+
+`decode_signals` does no content-type check of its own, because a query value has
+none; call `is_json_content_type` on a body first, as `read_signals` does.
+
 ### Signals are JSON only
 
 Datastar's `contentType: 'form'` does **not** send signals. The client sends the
