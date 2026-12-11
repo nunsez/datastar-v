@@ -12,11 +12,12 @@ import veb
 // cannot be turned into a second response: once a response is prepared, veb
 // refuses another one. Call it directly, without an `or` block.
 pub fn send_event(mut ctx veb.Context, event datastar.Event) veb.Result {
-	for key, value in datastar.sse_headers {
+	response := datastar.one_shot(event)
+	for key, value in response.headers {
 		// The names and values are constants, so header validation cannot fail.
 		ctx.set_custom_header(key, value) or {}
 	}
-	return ctx.send_response_to_client(datastar.sse_content_type, event.text())
+	return ctx.send_response_to_client(datastar.sse_content_type, response.body)
 }
 
 // start_sse takes over the connection and returns a generator that owns it.

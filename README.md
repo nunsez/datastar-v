@@ -367,6 +367,40 @@ e := datastar.raw_event('event: datastar-patch-signals\ndata: signals {"count":1
 return datastar_veb.send_event(mut ctx, e)
 ```
 
+#### Without an adapter
+
+A framework that owns the response and cannot hand the SDK the raw connection
+cannot use `new_sse`, but it does not need a mirror of `send_event` either.
+`one_shot` packages an event as the headers to set and the body to write:
+
+```v
+response := datastar.one_shot(datastar.patch_signals_value({'count': 1})!)
+for name, value in response.headers {
+	ctx.set_header(name, value) or {}
+}
+ctx.write_body(response.body) or {}
+```
+
+Use the `response.headers` map instead of hand-listing headers: it is a copy of
+`sse_headers`, so `X-Accel-Buffering: no` and `Connection: keep-alive` are not
+forgotten, which is exactly what a proxy needs to stop buffering the stream.
+
+For a long-lived stream, set `sse_headers` the same way and write frames to the
+framework's body writer through `new_sse` with `write_headers: false`:
+
+```v
+for name, value in datastar.sse_headers {
+	ctx.set_header(name, value) or {}
+}
+ctx.stream_body(fn [event] (mut w io.Writer) ! {
+	mut sse := datastar.new_sse(mut w, write_headers: false)!
+	sse.write(event)!
+})!
+```
+
+`set_header`, `write_body` and `stream_body` stand for whatever the framework
+offers; the SDK only needs the header map and the body bytes.
+
 ### Errors
 
 A `500` is the wrong answer to a Datastar request: the client retries it and

@@ -49,6 +49,34 @@ pub fn raw_event(frame string) Event {
 	return Event{ frame: frame }
 }
 
+// OneShot is a complete single-event SSE response: the headers a framework must
+// set and the body it must write. It exists for a framework that owns the
+// response and cannot hand the SDK the raw connection, so `new_sse` is not
+// usable there: build the response from one event and hand both parts to the
+// framework.
+//
+//	response := datastar.one_shot(datastar.patch_signals_value({'count': 1})!)
+//	for name, value in response.headers {
+//		ctx.set_header(name, value) or {}
+//	}
+//	ctx.write_body(response.body) or {}
+//
+// The headers are a copy of `sse_headers`, so `X-Accel-Buffering: no` is not
+// dropped by an adapter that remembered only `Content-Type`.
+pub struct OneShot {
+pub mut:
+	headers map[string]string
+	body    string
+}
+
+// one_shot packages one event as a complete SSE response; see `OneShot`.
+pub fn one_shot(event Event) OneShot {
+	return OneShot{
+		headers: sse_headers.clone()
+		body:    event.text()
+	}
+}
+
 // patch_elements_data builds the data lines of an elements patch. It does not
 // validate `options.selector`: use `patch_elements` unless you need the raw
 // builder.

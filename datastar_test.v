@@ -515,6 +515,22 @@ fn test_is_json_content_type() {
 	assert !is_json_content_type('multipart/form-data; boundary=x')
 }
 
+fn test_one_shot_packages_headers_and_body() ! {
+	event := patch_signals('{"count":1}', only_if_missing: true)!
+	response := one_shot(event)
+	assert response.body == event.text()
+	assert response.headers['Content-Type'] == sse_content_type
+	assert response.headers['Cache-Control'] == 'no-cache'
+	assert response.headers['Connection'] == 'keep-alive'
+	assert response.headers['X-Accel-Buffering'] == 'no'
+}
+
+fn test_one_shot_headers_are_a_copy() ! {
+	mut response := one_shot(patch_signals('{}')!)
+	response.headers['Content-Type'] = 'text/plain'
+	assert sse_headers['Content-Type'] == sse_content_type
+}
+
 struct FailingWriter {}
 
 fn (mut w FailingWriter) write(_ []u8) !int {
